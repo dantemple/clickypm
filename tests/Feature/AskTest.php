@@ -8,6 +8,7 @@ use App\Enums\TeamRole;
 use App\Models\AskAction;
 use App\Models\AskConversation;
 use App\Models\AskMessage;
+use App\Models\Comment;
 use App\Models\Project;
 use App\Models\Task;
 use App\Models\Team;
@@ -223,7 +224,7 @@ class AskTest extends TestCase
 
         $first = $this->sentBody(0);
         $this->assertSame('claude-opus-5-5', $first['model']);
-        $this->assertSame(['find_tasks', 'get_task', 'search_text', 'list_projects', 'recent_activity', 'create_task', 'update_task'], array_column($first['tools'], 'name'));
+        $this->assertSame(['find_tasks', 'get_task', 'search_text', 'list_projects', 'recent_activity', 'create_task', 'update_task', 'add_comment'], array_column($first['tools'], 'name'));
         $this->assertStringContainsString('Olivia Owner (the person asking)', $first['system']);
         $this->assertStringContainsString('WEB: Website relaunch', $first['system']);
         $this->assertSame([['role' => 'user', 'content' => 'What is overdue?']], $first['messages']);
@@ -614,6 +615,72 @@ class AskTest extends TestCase
             ->assertJsonPath('message', 'The project this was for is no longer there.');
 
         $this->assertSame(0, Task::count());
+    }
+
+    public function test_a_comment_is_only_posted_once_the_person_confirms()
+    {
+        [$project, $sam] = $this->projectAndColleague();
+        $task = Task::factory()->for($project)->create(['title' => 'Fix the footer', 'assignee_id' => $sam->id]);
+        $body = "The designs are approved.\nGo ahead when ready.";
+
+        $this->claudeReplies([
+            $this->toolCall('add_comment', ['key' => "web-{$task->number}", 'body' => "  {$body}  "]),
+            $this->toolCall('add_comment', ['key' => "WEB-{$task->number}", 'body' => 'Budget is tight on this one.', 'internal' => true], 'toolu_2'),
+            $this->toolCall('add_comment', ['key' => 'WEB-999', 'body' => 'Ghost'], 'toolu_3'),
+            $this->says('Two comments put forward.'),
+        ]);
+
+        $done = last($this->streamed($this->ask('Tell Sam the designs are approved, and note the budget internally')))[1];
+
+        $this->assertSame(0, Comment::count());
+        $this->assertSame([
+            [
+                'heading' => "Comment on WEB-{$task->number}: Fix the footer",
+                'changes' => [['label' => 'Comment', 'value' => $body], ['label' => 'Seen by', 'value' => 'Everyone on the task, clients included']],
+            ],
+            [
+                'heading' => "Comment on WEB-{$task->number}: Fix the footer",
+                'changes' => [['label' => 'Comment', 'value' => 'Budget is tight on this one.'], ['label' => 'Seen by', 'value' => 'The team only (an internal note)']],
+            ],
+        ], array_map(fn (array $action) => ['heading' => $action['heading'], 'changes' => $action['changes']], $done['actions']));
+
+        // The task that doesn't exist went back to the model as an error.
+        $this->assertTrue($this->sentBody(3)['messages'][6]['content'][0]['is_error']);
+
+        foreach ($done['actions'] as $action) {
+            $this->actingAs($this->user)
+                ->postJson(route('ask.actions.confirm', [$this->team, $action['id']]))
+                ->assertOk()
+                ->assertJsonPath('status', 'done')
+                ->assertJsonPath('task.key', "WEB-{$task->number}");
+        }
+
+        $comments = $task->comments()->get();
+        $this->assertSame([$body, 'Budget is tight on this one.'], $comments->pluck('body')->all());
+        $this->assertSame([false, true], $comments->pluck('is_internal')->all());
+        // Posted as the person who confirmed, not as some assistant account.
+        $this->assertSame([$this->user->id, $this->user->id], $comments->pluck('user_id')->all());
+
+        $this->actingAs($this->user)->postJson(route('ask.actions.confirm', [$this->team, $done['actions'][0]['id']]))->assertStatus(422);
+        $this->assertSame(2, Comment::count());
+    }
+
+    public function test_a_comment_cannot_be_confirmed_once_its_task_is_in_the_trash()
+    {
+        [$project] = $this->projectAndColleague();
+        $task = Task::factory()->for($project)->create();
+
+        $this->claudeReplies([$this->toolCall('add_comment', ['key' => "WEB-{$task->number}", 'body' => 'Too late']), $this->says('Proposed.')]);
+        $action = last($this->streamed($this->ask('Comment on it')))[1]['actions'][0]['id'];
+
+        $task->moveToTrash($this->user);
+
+        $this->actingAs($this->user)
+            ->postJson(route('ask.actions.confirm', [$this->team, $action]))
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'The task this was for is no longer there.');
+
+        $this->assertSame(0, Comment::count());
     }
 
     public function test_proposals_are_dropped_when_the_answer_fails()

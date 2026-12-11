@@ -10,14 +10,15 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Str;
 
 /**
- * A change the assistant proposed in a chat, waiting for the person to
+ * A change the assistant proposed in a chat (a new task, changes to one,
+ * or a comment on one), waiting for the person to
  * confirm or cancel it. The payload is worked out and stored when it is
  * proposed, so confirming runs exactly what the card showed.
  *
  * @property int $id
  * @property int $ask_conversation_id
  * @property int|null $ask_message_id
- * @property 'create_task'|'update_task' $type
+ * @property 'create_task'|'update_task'|'add_comment' $type
  * @property array{project_id?: int, task_id?: int, fields: array<string, mixed>} $payload
  * @property 'pending'|'done'|'dismissed' $status
  * @property int|null $task_id
@@ -28,6 +29,8 @@ class AskAction extends Model
     public const CREATE_TASK = 'create_task';
 
     public const UPDATE_TASK = 'update_task';
+
+    public const ADD_COMMENT = 'add_comment';
 
     public const PENDING = 'pending';
 
@@ -77,7 +80,8 @@ class AskAction extends Model
     }
 
     /**
-     * What the change is, in a few words: "Create a task in Website relaunch".
+     * What the change is, in a few words: "Create a task in Website relaunch",
+     * "Update WEB-42: Fix the footer" or "Comment on WEB-42: Fix the footer".
      */
     public function heading(): string
     {
@@ -87,7 +91,11 @@ class AskAction extends Model
 
         $task = $this->subject();
 
-        return $task ? "Update {$task->project->key}-{$task->number}: {$task->title}" : 'Update a task that has gone';
+        if (! $task) {
+            return ($this->type === self::ADD_COMMENT ? 'Comment on' : 'Update').' a task that has gone';
+        }
+
+        return ($this->type === self::ADD_COMMENT ? 'Comment on' : 'Update')." {$task->project->key}-{$task->number}: {$task->title}";
     }
 
     /**
@@ -106,6 +114,9 @@ class AskAction extends Model
                 'status_id' => ['label' => 'Status', 'value' => Status::whereKey($value)->value('name') ?? 'A status that has gone'],
                 'priority' => ['label' => 'Priority', 'value' => TaskPriority::tryFrom((int) $value)?->label() ?? 'None'],
                 'assignee_id' => ['label' => 'Assignee', 'value' => $value ? (User::whereKey($value)->value('name') ?? 'Someone who has gone') : 'Nobody'],
+                // Shown whole: what is on the card is what gets posted.
+                'body' => ['label' => 'Comment', 'value' => (string) $value],
+                'is_internal' => ['label' => 'Seen by', 'value' => $value ? 'The team only (an internal note)' : 'Everyone on the task, clients included'],
                 'due_date' => ['label' => 'Due date', 'value' => $value ? CarbonImmutable::parse($value)->format('j M Y') : 'None'],
                 default => ['label' => Str::headline($field), 'value' => (string) $value],
             };

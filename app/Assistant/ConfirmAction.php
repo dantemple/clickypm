@@ -3,6 +3,7 @@
 namespace App\Assistant;
 
 use App\Actions\Tasks\CreateTask;
+use App\Actions\Tasks\PostComment;
 use App\Actions\Tasks\UpdateTask;
 use App\Enums\TaskPriority;
 use App\Models\AskAction;
@@ -25,6 +26,7 @@ class ConfirmAction
     public function __construct(
         private CreateTask $createTask,
         private UpdateTask $updateTask,
+        private PostComment $postComment,
     ) {}
 
     /**
@@ -33,7 +35,7 @@ class ConfirmAction
     public function handle(User $user, AskAction $action): AskAction
     {
         return DB::transaction(function () use ($user, $action) {
-            // Two clicks, or two tabs, must not make two tasks.
+            // Two clicks, or two tabs, must not make two tasks or post twice.
             $action = AskAction::query()->lockForUpdate()->findOrFail($action->id);
 
             if ($action->status !== AskAction::PENDING) {
@@ -55,13 +57,25 @@ class ConfirmAction
                 throw ValidationException::withMessages(['action' => 'The '.($action->type === AskAction::CREATE_TASK ? 'project' : 'task').' this was for is no longer there.']);
             }
 
-            Gate::forUser($user)->authorize('update', $project);
+            if ($action->type === AskAction::ADD_COMMENT && $task) {
+                // Commenting needs only what the comment box needs: being able to open the task.
+                Gate::forUser($user)->authorize('view', $task);
 
-            $fields = $this->validated($project, $task, $action->payload['fields']);
+                $comment = Validator::make($action->payload['fields'], [
+                    'body' => ['required', 'string', 'max:10000'],
+                    'is_internal' => ['sometimes', 'boolean'],
+                ])->validate();
 
-            $task = $task
-                ? $this->updateTask->handle($user, $task, $fields)
-                : $this->createTask->handle($user, $project, $fields);
+                $this->postComment->handle($user, $task, $comment['body'], (bool) ($comment['is_internal'] ?? false));
+            } else {
+                Gate::forUser($user)->authorize('update', $project);
+
+                $fields = $this->validated($project, $task, $action->payload['fields']);
+
+                $task = $task
+                    ? $this->updateTask->handle($user, $task, $fields)
+                    : $this->createTask->handle($user, $project, $fields);
+            }
 
             $action->update(['status' => AskAction::DONE, 'task_id' => $task->id]);
 

@@ -67,10 +67,10 @@ type Turn = {
     actions?: Action[];
 };
 
-/** A change the assistant has proposed: creating a task, or updating one. */
+/** A change the assistant has proposed: a new task, changes to one, or a comment. */
 type Action = {
     id: number;
-    type: 'create_task' | 'update_task';
+    type: 'create_task' | 'update_task' | 'add_comment';
     status: 'pending' | 'done' | 'dismissed';
     /** Such as "Create a task in Website relaunch". */
     heading: string;
@@ -103,6 +103,7 @@ const LOOKUPS: Record<string, string> = {
     recent_activity: 'Checking recent activity…',
     create_task: 'Drafting a task…',
     update_task: 'Drafting the changes…',
+    add_comment: 'Drafting a comment…',
 };
 
 const WORKING = 'Looking through your workspace…';
@@ -252,6 +253,20 @@ function Answer({ turn }: { turn: Turn }) {
     );
 }
 
+/** The icon and wording for each kind of proposed change. */
+const ACTION_WORDING: Record<
+    Action['type'],
+    { icon: LucideIcon; confirm: string; done: string }
+> = {
+    create_task: { icon: Plus, confirm: 'Create task', done: 'Created' },
+    update_task: { icon: Pencil, confirm: 'Update task', done: 'Updated' },
+    add_comment: {
+        icon: MessageSquare,
+        confirm: 'Post comment',
+        done: 'Commented on',
+    },
+};
+
 /**
  * A change the assistant has proposed, for the person to confirm or cancel.
  * Nothing is saved until they confirm, and then exactly what is shown here.
@@ -267,8 +282,7 @@ function ActionCard({
 }) {
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
-    const creating = action.type === 'create_task';
-    const Icon = creating ? Plus : Pencil;
+    const { icon: Icon, confirm, done } = ACTION_WORDING[action.type];
 
     const decide = async (route: typeof confirmAction) => {
         setBusy(true);
@@ -342,7 +356,7 @@ function ActionCard({
                             onClick={() => decide(confirmAction)}
                         >
                             {busy && <Spinner />}
-                            {creating ? 'Create task' : 'Update task'}
+                            {confirm}
                         </Button>
                         <Button
                             size="sm"
@@ -358,7 +372,7 @@ function ActionCard({
                 {action.status === 'done' && (
                     <p className="flex items-center gap-1.5 text-muted-foreground">
                         <Check className="size-4 text-emerald-600 dark:text-emerald-400" />
-                        {creating ? 'Created' : 'Updated'}
+                        {done}
                         {action.task && (
                             <Link
                                 href={action.task.url}
