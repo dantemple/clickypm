@@ -10,6 +10,7 @@ enum TeamFeature: string
 {
     case Gantt = 'gantt';
     case GitHub = 'github';
+    case Assistant = 'assistant';
 
     /**
      * Get the display label for the feature.
@@ -19,6 +20,7 @@ enum TeamFeature: string
         return match ($this) {
             self::Gantt => 'Gantt charts',
             self::GitHub => 'GitHub',
+            self::Assistant => 'Ask',
         };
     }
 
@@ -30,6 +32,7 @@ enum TeamFeature: string
         return match ($this) {
             self::Gantt => 'A Gantt view for projects, with start dates and milestones on tasks.',
             self::GitHub => 'Pull requests and commits that mention a task key (WEB-42) show up on the task, and can move it along as they open and merge.',
+            self::Assistant => 'An Ask page where members put questions about the workspace and get answers drawn from its projects, tasks and comments. Questions and the task details needed to answer them are sent to Anthropic\'s Claude.',
         };
     }
 

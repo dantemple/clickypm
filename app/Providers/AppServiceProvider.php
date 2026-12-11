@@ -2,9 +2,11 @@
 
 namespace App\Providers;
 
+use Anthropic\Client as AnthropicClient;
 use App\Models\User;
 use App\Support\LiveUpdates;
 use Carbon\CarbonImmutable;
+use GuzzleHttp\Client as GuzzleClient;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
@@ -25,6 +27,12 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(LiveUpdates::class);
+
+        // A slow answer is cut off rather than left to hold a worker.
+        $this->app->bind(AnthropicClient::class, fn () => new AnthropicClient(
+            apiKey: (string) config('services.anthropic.key'),
+            requestOptions: ['transporter' => new GuzzleClient(['timeout' => 90])],
+        ));
 
         // Broadcast once per request or command, after the work is done.
         $this->app->terminating(fn () => $this->app->make(LiveUpdates::class)->flush());
