@@ -224,7 +224,7 @@ class AskTest extends TestCase
 
         $first = $this->sentBody(0);
         $this->assertSame('claude-opus-5-5', $first['model']);
-        $this->assertSame(['find_tasks', 'get_task', 'search_text', 'list_projects', 'recent_activity', 'create_task', 'update_task', 'add_comment', 'delete_task'], array_column($first['tools'], 'name'));
+        $this->assertSame(['find_tasks', 'get_task', 'search_text', 'list_projects', 'recent_activity', 'create_task', 'update_task', 'add_comment', 'delete_task', 'edit_comment', 'remove_comment'], array_column($first['tools'], 'name'));
         $this->assertStringContainsString('Olivia Owner (the person asking)', $first['system']);
         $this->assertStringContainsString('WEB: Website relaunch', $first['system']);
         $this->assertSame([['role' => 'user', 'content' => 'What is overdue?']], $first['messages']);
@@ -738,6 +738,103 @@ class AskTest extends TestCase
 
         $this->actingAs($this->user)->postJson(route('ask.actions.confirm', [$this->team, $action]))->assertNotFound();
         $this->assertSame(1, Task::count());
+    }
+
+    public function test_the_person_can_have_their_own_comment_edited_and_removed()
+    {
+        [$project, $sam] = $this->projectAndColleague();
+        $task = Task::factory()->for($project)->create(['title' => 'Fix the footer']);
+        $mine = $task->comments()->create(['user_id' => $this->user->id, 'body' => "Ask @[Sam Taylor](user:{$sam->id}) about teh designs"]);
+        $theirs = $task->comments()->create(['user_id' => $sam->id, 'body' => 'On it']);
+
+        $this->claudeReplies([
+            $this->toolCall('get_task', ['key' => "WEB-{$task->number}"]),
+            $this->toolCall('edit_comment', ['comment_id' => $mine->id, 'body' => 'Ask @Sam Taylor about the designs']),
+            $this->toolCall('edit_comment', ['comment_id' => $theirs->id, 'body' => 'Not on it'], 'toolu_2'),
+            $this->toolCall('remove_comment', ['comment_id' => $theirs->id], 'toolu_3'),
+            $this->says('Edit put forward.'),
+            $this->toolCall('remove_comment', ['comment_id' => $mine->id]),
+            $this->says('Removal put forward.'),
+        ]);
+
+        $done = last($this->streamed($this->ask('Fix the typo in my comment on the footer task')))[1];
+
+        // The model was shown which comments are this person's.
+        $seen = json_decode($this->sentBody(1)['messages'][2]['content'][0]['content'], true)['comments'];
+        $this->assertSame([['id' => $mine->id, 'yours' => true], ['id' => $theirs->id, 'yours' => null]], array_map(fn (array $comment) => ['id' => $comment['id'], 'yours' => $comment['yours'] ?? null], $seen));
+
+        // Someone else's comment is refused, for editing and for removing.
+        $this->assertStringContainsString('written by Sam Taylor', $this->sentBody(3)['messages'][6]['content'][0]['content']);
+        $this->assertTrue($this->sentBody(4)['messages'][8]['content'][0]['is_error']);
+
+        $this->assertCount(1, $done['actions']);
+        $this->assertSame("Edit your comment on WEB-{$task->number}: Fix the footer", $done['actions'][0]['heading']);
+        $this->assertSame([
+            ['label' => 'Was', 'value' => 'Ask @Sam Taylor about teh designs'],
+            ['label' => 'Now', 'value' => 'Ask @Sam Taylor about the designs'],
+        ], $done['actions'][0]['changes']);
+        $this->assertStringContainsString('teh', $mine->fresh()->body);
+
+        $this->actingAs($this->user)
+            ->postJson(route('ask.actions.confirm', [$this->team, $done['actions'][0]['id']]))
+            ->assertOk()
+            ->assertJsonPath('task.key', "WEB-{$task->number}");
+
+        // Saved with the mention's link kept, and marked as edited.
+        $mine->refresh();
+        $this->assertSame("Ask @[Sam Taylor](user:{$sam->id}) about the designs", $mine->body);
+        $this->assertNotNull($mine->edited_at);
+
+        $removal = last($this->streamed($this->ask('Actually, remove that comment', conversation: $done['conversation'])))[1]['actions'][0];
+
+        $this->assertSame("Remove your comment on WEB-{$task->number}: Fix the footer", $removal['heading']);
+        $this->assertSame([
+            ['label' => 'Comment', 'value' => 'Ask @Sam Taylor about the designs'],
+            ['label' => 'Removed', 'value' => 'For good. A comment can\'t be restored.'],
+        ], $removal['changes']);
+        $this->assertSame(2, Comment::count());
+
+        $this->actingAs($this->user)->postJson(route('ask.actions.confirm', [$this->team, $removal['id']]))->assertOk()->assertJsonPath('status', 'done');
+
+        $this->assertSame([$theirs->id], Comment::pluck('id')->all());
+    }
+
+    public function test_a_comment_proposal_fails_if_the_comment_changed_or_went_in_the_meantime()
+    {
+        [$project] = $this->projectAndColleague();
+        $task = Task::factory()->for($project)->create();
+        $comment = $task->comments()->create(['user_id' => $this->user->id, 'body' => 'First draft']);
+
+        $this->claudeReplies([
+            $this->toolCall('edit_comment', ['comment_id' => $comment->id, 'body' => 'Second draft']),
+            $this->toolCall('remove_comment', ['comment_id' => $comment->id], 'toolu_2'),
+            $this->toolCall('edit_comment', ['comment_id' => $comment->id, 'body' => 'First draft'], 'toolu_3'),
+            $this->says('Put forward.'),
+        ]);
+
+        [$edit, $removal] = array_column(last($this->streamed($this->ask('Reword it, or remove it')))[1]['actions'], 'id');
+
+        // Proposing what it already says was refused.
+        $this->assertSame(2, AskAction::count());
+
+        // They edit it by hand before confirming either card.
+        $comment->update(['body' => 'Edited by hand']);
+
+        foreach ([$edit, $removal] as $action) {
+            $this->actingAs($this->user)
+                ->postJson(route('ask.actions.confirm', [$this->team, $action]))
+                ->assertStatus(422)
+                ->assertJsonPath('message', 'The comment has been changed since this was put forward. Ask again to work from how it reads now.');
+        }
+
+        $this->assertSame('Edited by hand', $comment->fresh()->body);
+
+        $comment->delete();
+
+        $this->actingAs($this->user)
+            ->postJson(route('ask.actions.confirm', [$this->team, $edit]))
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'That comment is no longer there.');
     }
 
     public function test_proposals_are_dropped_when_the_answer_fails()

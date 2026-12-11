@@ -67,10 +67,16 @@ type Turn = {
     actions?: Action[];
 };
 
-/** A change the assistant has proposed: a new task, changes to one, a comment, or a deletion. */
+/** A change the assistant has proposed to a task or to one of its comments. */
 type Action = {
     id: number;
-    type: 'create_task' | 'update_task' | 'add_comment' | 'delete_task';
+    type:
+        | 'create_task'
+        | 'update_task'
+        | 'delete_task'
+        | 'add_comment'
+        | 'edit_comment'
+        | 'remove_comment';
     status: 'pending' | 'done' | 'dismissed';
     /** Such as "Create a task in Website relaunch". */
     heading: string;
@@ -105,6 +111,8 @@ const LOOKUPS: Record<string, string> = {
     update_task: 'Drafting the changes…',
     add_comment: 'Drafting a comment…',
     delete_task: 'Finding the task to delete…',
+    edit_comment: 'Rewording the comment…',
+    remove_comment: 'Finding the comment to remove…',
 };
 
 const WORKING = 'Looking through your workspace…';
@@ -265,6 +273,13 @@ const ACTION_WORDING: Record<
         icon: MessageSquare,
         confirm: 'Post comment',
         done: 'Commented on',
+    },
+    edit_comment: { icon: Pencil, confirm: 'Save comment', done: 'Edited on' },
+    remove_comment: {
+        icon: Trash2,
+        confirm: 'Remove comment',
+        done: 'Removed from',
+        destructive: true,
     },
     delete_task: {
         icon: Trash2,

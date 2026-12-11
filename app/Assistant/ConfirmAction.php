@@ -4,9 +4,12 @@ namespace App\Assistant;
 
 use App\Actions\Tasks\CreateTask;
 use App\Actions\Tasks\PostComment;
+use App\Actions\Tasks\SendTaskNotifications;
+use App\Actions\Tasks\SyncCommentMentions;
 use App\Actions\Tasks\UpdateTask;
 use App\Enums\TaskPriority;
 use App\Models\AskAction;
+use App\Models\Comment;
 use App\Models\Project;
 use App\Models\Task;
 use App\Models\User;
@@ -27,6 +30,8 @@ class ConfirmAction
         private CreateTask $createTask,
         private UpdateTask $updateTask,
         private PostComment $postComment,
+        private SyncCommentMentions $mentions,
+        private SendTaskNotifications $notifications,
     ) {}
 
     /**
@@ -67,6 +72,20 @@ class ConfirmAction
                 ])->validate();
 
                 $this->postComment->handle($user, $task, $comment['body'], (bool) ($comment['is_internal'] ?? false));
+            } elseif (in_array($action->type, [AskAction::EDIT_COMMENT, AskAction::REMOVE_COMMENT], true) && $task) {
+                Gate::forUser($user)->authorize('view', $task);
+
+                $comment = $this->ownComment($user, $task, $action);
+
+                if ($action->type === AskAction::REMOVE_COMMENT) {
+                    $comment->delete();
+                } else {
+                    $edit = Validator::make($action->payload['fields'], ['body' => ['required', 'string', 'max:10000']])->validate();
+
+                    // As the comment box does: mark it edited and tell anyone newly mentioned.
+                    $comment->update(['body' => $edit['body'], 'edited_at' => now()]);
+                    $this->notifications->commentMentioned($comment, $this->mentions->handle($comment));
+                }
             } elseif ($action->type === AskAction::DELETE_TASK && $task) {
                 Gate::forUser($user)->authorize('update', $project);
 
@@ -86,6 +105,30 @@ class ConfirmAction
 
             return $action;
         });
+    }
+
+    /**
+     * The comment a proposal was about, provided it is still the person's
+     * own and still says what the card showed.
+     *
+     * @throws ValidationException
+     */
+    private function ownComment(User $user, Task $task, AskAction $action): Comment
+    {
+        $comment = $task->comments()->whereKey($action->payload['comment_id'] ?? null)->first();
+
+        if (! $comment) {
+            throw ValidationException::withMessages(['action' => 'That comment is no longer there.']);
+        }
+
+        // Only its author may change a comment, as in the app.
+        abort_unless($comment->user_id === $user->id, 403);
+
+        if ($comment->body !== ($action->payload['was'] ?? null)) {
+            throw ValidationException::withMessages(['action' => 'The comment has been changed since this was put forward. Ask again to work from how it reads now.']);
+        }
+
+        return $comment;
     }
 
     /**

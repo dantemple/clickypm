@@ -3,6 +3,7 @@
 namespace App\Assistant;
 
 use App\Enums\TaskPriority;
+use App\Models\Comment;
 use App\Models\Project;
 use App\Models\Team;
 use App\Models\User;
@@ -19,9 +20,37 @@ abstract class ProposalTool extends Tool
     /**
      * The kind of change, as stored on the proposal.
      *
-     * @return 'create_task'|'update_task'|'add_comment'|'delete_task'
+     * @return 'create_task'|'update_task'|'add_comment'|'delete_task'|'edit_comment'|'remove_comment'
      */
     abstract public function type(): string;
+
+    /**
+     * A comment the person may edit or remove: one they can see, on a task
+     * they can see, that they wrote themselves.
+     *
+     * @throws ValidationException
+     */
+    protected function ownComment(User $user, Team $team, int $id): Comment
+    {
+        $comment = Comment::query()
+            ->whereKey($id)
+            ->visibleTo($user->isClientOf($team))
+            ->whereIn('task_id', $this->tasks($user, $team)->select('tasks.id'))
+            ->with('user:id,name')
+            ->first();
+
+        if (! $comment) {
+            throw ValidationException::withMessages(['comment_id' => "There is no comment {$id} that this person can see. Use get_task to find the comment's id."]);
+        }
+
+        if ($comment->user_id !== $user->id) {
+            throw ValidationException::withMessages([
+                'comment_id' => 'That comment was written by '.($comment->user->name ?? 'someone else').'. People can only edit or remove their own comments.',
+            ]);
+        }
+
+        return $comment;
+    }
 
     /**
      * The task fields both proposals can set, as the model gives them.

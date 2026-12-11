@@ -11,15 +11,15 @@ use Illuminate\Support\Str;
 
 /**
  * A change the assistant proposed in a chat (a new task, changes to one,
- * a comment on one, or deleting one), waiting for the person to
+ * deleting one, or adding, editing or removing a comment), waiting for the person to
  * confirm or cancel it. The payload is worked out and stored when it is
  * proposed, so confirming runs exactly what the card showed.
  *
  * @property int $id
  * @property int $ask_conversation_id
  * @property int|null $ask_message_id
- * @property 'create_task'|'update_task'|'add_comment'|'delete_task' $type
- * @property array{project_id?: int, task_id?: int, fields: array<string, mixed>} $payload
+ * @property 'create_task'|'update_task'|'add_comment'|'delete_task'|'edit_comment'|'remove_comment' $type
+ * @property array{project_id?: int, task_id?: int, comment_id?: int, was?: string, fields: array<string, mixed>} $payload
  * @property 'pending'|'done'|'dismissed' $status
  * @property int|null $task_id
  */
@@ -33,6 +33,10 @@ class AskAction extends Model
     public const ADD_COMMENT = 'add_comment';
 
     public const DELETE_TASK = 'delete_task';
+
+    public const EDIT_COMMENT = 'edit_comment';
+
+    public const REMOVE_COMMENT = 'remove_comment';
 
     public const PENDING = 'pending';
 
@@ -97,6 +101,8 @@ class AskAction extends Model
         $verb = match ($this->type) {
             self::ADD_COMMENT => 'Comment on',
             self::DELETE_TASK => 'Delete',
+            self::EDIT_COMMENT => 'Edit your comment on',
+            self::REMOVE_COMMENT => 'Remove your comment on',
             default => 'Update',
         };
 
@@ -112,6 +118,23 @@ class AskAction extends Model
     {
         if ($this->type === self::DELETE_TASK) {
             return [['label' => 'Goes to', 'value' => 'The trash, where it can be restored for '.Task::TRASH_DAYS.' days']];
+        }
+
+        // Mentions are stored as markup; a card shows them as plain "@Name".
+        $plain = fn (mixed $body): string => (string) preg_replace(Comment::MENTION_PATTERN, '@$1', (string) $body);
+
+        if ($this->type === self::EDIT_COMMENT) {
+            return [
+                ['label' => 'Was', 'value' => $plain($this->payload['was'] ?? '')],
+                ['label' => 'Now', 'value' => $plain($this->payload['fields']['body'] ?? '')],
+            ];
+        }
+
+        if ($this->type === self::REMOVE_COMMENT) {
+            return [
+                ['label' => 'Comment', 'value' => $plain($this->payload['was'] ?? '')],
+                ['label' => 'Removed', 'value' => 'For good. A comment can\'t be restored.'],
+            ];
         }
 
         $changes = [];
