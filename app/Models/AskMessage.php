@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * One turn of a saved chat: a question, or the assistant's answer to it.
@@ -23,5 +24,15 @@ class AskMessage extends Model
     public function conversation(): BelongsTo
     {
         return $this->belongsTo(AskConversation::class, 'ask_conversation_id');
+    }
+
+    /**
+     * The changes this reply proposed.
+     *
+     * @return HasMany<AskAction, $this>
+     */
+    public function actions(): HasMany
+    {
+        return $this->hasMany(AskAction::class)->orderBy('id');
     }
 }

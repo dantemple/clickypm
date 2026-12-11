@@ -52,6 +52,16 @@ class AskConversation extends Model
     }
 
     /**
+     * The changes proposed anywhere in the chat.
+     *
+     * @return HasMany<AskAction, $this>
+     */
+    public function actions(): HasMany
+    {
+        return $this->hasMany(AskAction::class);
+    }
+
+    /**
      * One person's chats in one workspace.
      *
      * @param  Builder<AskConversation>  $query
@@ -73,9 +83,15 @@ class AskConversation extends Model
             ->latest()
             ->latest('id')
             ->limit(self::HISTORY)
+            ->with('actions')
             ->get()
             ->reverse()
-            ->map(fn (AskMessage $message) => ['role' => $message->role, 'content' => $message->content])
+            // What became of each proposed change goes back with the reply
+            // that proposed it, so the model knows what was and wasn't done.
+            ->map(fn (AskMessage $message) => [
+                'role' => $message->role,
+                'content' => implode("\n\n", [$message->content, ...$message->actions->map->outcome()]),
+            ])
             ->values()
             ->all();
 

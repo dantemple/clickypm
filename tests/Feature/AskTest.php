@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use Anthropic\Client;
 use App\Assistant\Assistant;
 use App\Enums\TeamRole;
+use App\Models\AskAction;
 use App\Models\AskConversation;
 use App\Models\AskMessage;
 use App\Models\Project;
@@ -214,6 +215,7 @@ class AskTest extends TestCase
             // Only keys that are real tasks become links.
             'tasks' => ["WEB-{$late->number}" => route('projects.show', [$this->team, $project, 'task' => $late->id])],
             'lookups' => ['find_tasks'],
+            'actions' => [],
             'conversation' => AskConversation::sole()->id,
         ], $events[3][1]);
 
@@ -221,7 +223,7 @@ class AskTest extends TestCase
 
         $first = $this->sentBody(0);
         $this->assertSame('claude-opus-5-5', $first['model']);
-        $this->assertSame(['find_tasks', 'get_task', 'search_text', 'list_projects', 'recent_activity'], array_column($first['tools'], 'name'));
+        $this->assertSame(['find_tasks', 'get_task', 'search_text', 'list_projects', 'recent_activity', 'create_task', 'update_task'], array_column($first['tools'], 'name'));
         $this->assertStringContainsString('Olivia Owner (the person asking)', $first['system']);
         $this->assertStringContainsString('WEB: Website relaunch', $first['system']);
         $this->assertSame([['role' => 'user', 'content' => 'What is overdue?']], $first['messages']);
@@ -406,5 +408,225 @@ class AskTest extends TestCase
 
         $this->assertSame(0, AskConversation::count());
         $this->assertSame(0, AskMessage::count());
+    }
+
+    /**
+     * A project with a colleague to assign to, for the tests of proposed changes.
+     *
+     * @return array{0: Project, 1: User}
+     */
+    private function projectAndColleague(): array
+    {
+        $project = Project::factory()->for($this->team)->create(['name' => 'Website relaunch', 'key' => 'WEB']);
+        $sam = User::factory()->create(['name' => 'Sam Taylor']);
+        $this->team->members()->attach($sam, ['role' => TeamRole::Member->value]);
+
+        return [$project, $sam];
+    }
+
+    public function test_a_new_task_is_only_proposed_until_the_person_confirms()
+    {
+        [$project, $sam] = $this->projectAndColleague();
+        $due = today()->addWeek()->toDateString();
+
+        $this->claudeReplies([
+            $this->toolCall('create_task', ['project' => 'web', 'title' => 'Write the launch post', 'assignee' => 'sam', 'priority' => 'high', 'due_date' => $due, 'status' => 'in progress']),
+            $this->says('I have put that forward for you to confirm.'),
+        ]);
+
+        $done = last($this->streamed($this->ask('Add a task for Sam to write the launch post')))[1];
+
+        // Nothing has been made yet; the reply carries a card instead.
+        $this->assertSame(0, Task::count());
+        $action = AskAction::sole();
+        $this->assertSame(AskAction::PENDING, $action->status);
+        $this->assertSame($done['conversation'], $action->ask_conversation_id);
+        $this->assertSame(AskMessage::where('role', 'assistant')->sole()->id, $action->ask_message_id);
+        $this->assertSame([[
+            'id' => $action->id,
+            'type' => 'create_task',
+            'status' => 'pending',
+            'heading' => 'Create a task in Website relaunch',
+            'changes' => [
+                ['label' => 'Title', 'value' => 'Write the launch post'],
+                ['label' => 'Status', 'value' => 'In progress'],
+                ['label' => 'Priority', 'value' => 'High'],
+                ['label' => 'Assignee', 'value' => 'Sam Taylor'],
+                ['label' => 'Due date', 'value' => today()->addWeek()->format('j M Y')],
+            ],
+            'task' => null,
+        ]], $done['actions']);
+
+        // The model was told it is waiting, not done.
+        $result = json_decode($this->sentBody(1)['messages'][2]['content'][0]['content'], true);
+        $this->assertStringContainsString('Nothing has changed yet', $result['status']);
+
+        $response = $this->actingAs($this->user)->postJson(route('ask.actions.confirm', [$this->team, $action]))->assertOk();
+
+        $task = Task::sole();
+        $this->assertSame('Write the launch post', $task->title);
+        $this->assertTrue($task->project->is($project));
+        $this->assertSame($sam->id, $task->assignee_id);
+        $this->assertSame('In progress', $task->status->name);
+        $this->assertSame($due, $task->due_date->toDateString());
+        $this->assertSame($this->user->id, $task->created_by);
+
+        $response->assertJsonPath('status', 'done')
+            ->assertJsonPath('task.key', "WEB-{$task->number}")
+            ->assertJsonPath('task.url', route('projects.show', [$this->team, $project, 'task' => $task->id]));
+
+        // A second click changes nothing.
+        $this->actingAs($this->user)->postJson(route('ask.actions.confirm', [$this->team, $action]))->assertStatus(422);
+        $this->assertSame(1, Task::count());
+    }
+
+    public function test_changes_to_a_task_are_proposed_then_applied_on_confirming()
+    {
+        [$project, $sam] = $this->projectAndColleague();
+        $task = Task::factory()->for($project)->create(['title' => 'Fix the footer', 'assignee_id' => null, 'due_date' => today(), 'priority' => null]);
+
+        $this->claudeReplies([
+            $this->toolCall('update_task', ['key' => "WEB-{$task->number}", 'assignee' => 'Sam Taylor', 'status' => 'Done', 'due_date' => 'none']),
+            $this->says('Proposed.'),
+        ]);
+
+        $done = last($this->streamed($this->ask('Give the footer task to Sam and mark it done')))[1];
+
+        $this->assertSame("Update WEB-{$task->number}: Fix the footer", $done['actions'][0]['heading']);
+        $this->assertSame(
+            [['label' => 'Status', 'value' => 'Done'], ['label' => 'Assignee', 'value' => 'Sam Taylor'], ['label' => 'Due date', 'value' => 'None']],
+            $done['actions'][0]['changes'],
+        );
+        $this->assertNull($task->fresh()->assignee_id);
+
+        $this->actingAs($this->user)
+            ->postJson(route('ask.actions.confirm', [$this->team, $done['actions'][0]['id']]))
+            ->assertOk()
+            ->assertJsonPath('task.key', "WEB-{$task->number}");
+
+        $task->refresh();
+        $this->assertSame($sam->id, $task->assignee_id);
+        $this->assertNotNull($task->completed_at);
+        $this->assertNull($task->due_date);
+        $this->assertSame('Fix the footer', $task->title);
+        // The change is on the task's history under the person who confirmed it.
+        $this->assertSame($this->user->id, $task->activities()->where('type', 'assigned')->sole()->user_id);
+    }
+
+    public function test_a_cancelled_proposal_cannot_be_confirmed_and_the_model_hears_the_outcome()
+    {
+        [$project] = $this->projectAndColleague();
+
+        $this->claudeReplies([
+            $this->toolCall('create_task', ['project' => 'WEB', 'title' => 'First idea']),
+            $this->toolCall('create_task', ['project' => 'WEB', 'title' => 'Second idea'], 'toolu_2'),
+            $this->says('Two tasks put forward.'),
+            $this->says('Understood.'),
+        ]);
+
+        $done = last($this->streamed($this->ask('Add two tasks')))[1];
+        [$first, $second] = array_column($done['actions'], 'id');
+
+        $this->actingAs($this->user)->postJson(route('ask.actions.dismiss', [$this->team, $first]))->assertOk()->assertJsonPath('status', 'dismissed');
+        $this->actingAs($this->user)->postJson(route('ask.actions.confirm', [$this->team, $first]))->assertStatus(422);
+        $this->actingAs($this->user)->postJson(route('ask.actions.confirm', [$this->team, $second]))->assertOk();
+
+        // Cancelling afterwards doesn't undo a confirmed change.
+        $this->actingAs($this->user)->postJson(route('ask.actions.dismiss', [$this->team, $second]))->assertJsonPath('status', 'done');
+        $this->assertSame(['Second idea'], Task::pluck('title')->all());
+
+        $this->streamed($this->ask('Thanks', conversation: $done['conversation']));
+
+        $earlier = $this->sentBody(3)['messages'][1]['content'];
+        $this->assertStringContainsString('Two tasks put forward.', $earlier);
+        $this->assertStringContainsString('[Proposed: Create a task in Website relaunch. The person cancelled it.]', $earlier);
+        $this->assertStringContainsString('The person confirmed it; the new task is WEB-'.Task::sole()->number.'.]', $earlier);
+
+        // Reopening the chat brings the cards back as they now stand.
+        $this->actingAs($this->user)
+            ->get(route('ask.chats.show', [$this->team, $done['conversation']]))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('conversation.turns.1.actions.0.status', 'dismissed')
+                ->where('conversation.turns.1.actions.1.status', 'done')
+                ->where('conversation.turns.1.actions.1.task.key', 'WEB-'.Task::sole()->number));
+    }
+
+    public function test_a_proposal_the_model_gets_wrong_goes_back_to_it_and_nothing_is_saved()
+    {
+        [$project] = $this->projectAndColleague();
+        $task = Task::factory()->for($project)->create();
+
+        $this->claudeReplies([
+            $this->toolCall('create_task', ['project' => 'WEB', 'title' => 'Bad status', 'status' => 'Shipped']),
+            $this->toolCall('update_task', ['key' => "WEB-{$task->number}"], 'toolu_2'),
+            $this->toolCall('update_task', ['key' => 'WEB-999', 'title' => 'Ghost'], 'toolu_3'),
+            $this->says('I could not do that.'),
+        ]);
+
+        $done = last($this->streamed($this->ask('Do some things')))[1];
+
+        $this->assertSame([], $done['actions']);
+        $this->assertSame(0, AskAction::count());
+
+        $error = $this->sentBody(1)['messages'][2]['content'][0];
+        $this->assertTrue($error['is_error']);
+        $this->assertStringContainsString('Its statuses are: To do, In progress, Review, Done.', $error['content']);
+        $this->assertTrue($this->sentBody(2)['messages'][4]['content'][0]['is_error']);
+        $this->assertTrue($this->sentBody(3)['messages'][6]['content'][0]['is_error']);
+    }
+
+    public function test_only_the_chats_owner_can_act_on_its_proposals()
+    {
+        [$project, $sam] = $this->projectAndColleague();
+
+        $this->claudeReplies([$this->toolCall('create_task', ['project' => 'WEB', 'title' => 'Mine to confirm']), $this->says('Proposed.')]);
+        $action = last($this->streamed($this->ask('Add a task')))[1]['actions'][0]['id'];
+
+        $this->actingAs($sam)->postJson(route('ask.actions.confirm', [$this->team, $action]))->assertNotFound();
+        $this->actingAs($sam)->postJson(route('ask.actions.dismiss', [$this->team, $action]))->assertNotFound();
+
+        $this->assertSame(AskAction::PENDING, AskAction::sole()->status);
+        $this->assertSame(0, Task::count());
+    }
+
+    public function test_confirming_fails_cleanly_when_the_proposal_has_gone_stale()
+    {
+        [$project, $sam] = $this->projectAndColleague();
+
+        $this->claudeReplies([$this->toolCall('create_task', ['project' => 'WEB', 'title' => 'For Sam', 'assignee' => 'sam']), $this->says('Proposed.')]);
+        $action = last($this->streamed($this->ask('Add a task for Sam')))[1]['actions'][0]['id'];
+
+        // Sam leaves before the card is confirmed.
+        $this->team->members()->detach($sam);
+
+        $this->actingAs($this->user)
+            ->postJson(route('ask.actions.confirm', [$this->team, $action]))
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'That person is no longer in the workspace.');
+
+        $this->assertSame(AskAction::PENDING, AskAction::sole()->status);
+
+        $project->forceFill(['archived_at' => now()])->save();
+
+        $this->actingAs($this->user)
+            ->postJson(route('ask.actions.confirm', [$this->team, $action]))
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'The project this was for is no longer there.');
+
+        $this->assertSame(0, Task::count());
+    }
+
+    public function test_proposals_are_dropped_when_the_answer_fails()
+    {
+        $this->projectAndColleague();
+
+        $this->claudeReplies([
+            $this->toolCall('create_task', ['project' => 'WEB', 'title' => 'Orphan']),
+            new Response(500, ['Content-Type' => 'application/json'], '{}'),
+        ]);
+
+        $this->streamed($this->ask('Add a task'));
+
+        $this->assertSame(0, AskAction::count());
     }
 }

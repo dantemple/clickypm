@@ -2,8 +2,11 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     ArrowUp,
     CalendarClock,
+    Check,
     CircleCheck,
     MessageSquare,
+    Pencil,
+    Plus,
     Search,
     SquarePen,
     Trash2,
@@ -18,6 +21,10 @@ import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { ask } from '@/routes';
 import { answer as answerRoute } from '@/routes/ask';
+import {
+    confirm as confirmAction,
+    dismiss as dismissAction,
+} from '@/routes/ask/actions';
 import { destroy as destroyChat, show as showChat } from '@/routes/ask/chats';
 
 type Suggestion = {
@@ -56,6 +63,20 @@ type Turn = {
     content: string;
     /** Where each task key in an answer leads, e.g. { 'WEB-42': '/acme/…' }. */
     tasks?: Record<string, string>;
+    /** Changes the answer proposed, each waiting on a yes or no. */
+    actions?: Action[];
+};
+
+/** A change the assistant has proposed: creating a task, or updating one. */
+type Action = {
+    id: number;
+    type: 'create_task' | 'update_task';
+    status: 'pending' | 'done' | 'dismissed';
+    /** Such as "Create a task in Website relaunch". */
+    heading: string;
+    changes: { label: string; value: string }[];
+    /** The task it made or changed, once confirmed. */
+    task: { key: string; url: string } | null;
 };
 
 /** What the server sends while it works on an answer, as server-sent events. */
@@ -67,6 +88,7 @@ type AnswerEvent =
           data: {
               answer: string;
               tasks: Record<string, string>;
+              actions: Action[];
               conversation: number;
           };
       }
@@ -79,6 +101,8 @@ const LOOKUPS: Record<string, string> = {
     search_text: 'Searching the workspace…',
     list_projects: 'Checking your projects…',
     recent_activity: 'Checking recent activity…',
+    create_task: 'Drafting a task…',
+    update_task: 'Drafting the changes…',
 };
 
 const WORKING = 'Looking through your workspace…';
@@ -228,6 +252,138 @@ function Answer({ turn }: { turn: Turn }) {
     );
 }
 
+/**
+ * A change the assistant has proposed, for the person to confirm or cancel.
+ * Nothing is saved until they confirm, and then exactly what is shown here.
+ */
+function ActionCard({
+    action,
+    teamSlug,
+    onChange,
+}: {
+    action: Action;
+    teamSlug: string | undefined;
+    onChange: (action: Action) => void;
+}) {
+    const [busy, setBusy] = useState(false);
+    const [problem, setProblem] = useState<string | null>(null);
+    const creating = action.type === 'create_task';
+    const Icon = creating ? Plus : Pencil;
+
+    const decide = async (route: typeof confirmAction) => {
+        setBusy(true);
+        setProblem(null);
+
+        try {
+            const response = await fetch(
+                route.url({ current_team: teamSlug, action: action.id }),
+                {
+                    method: 'POST',
+                    headers: {
+                        Accept: 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-XSRF-TOKEN': csrfToken(),
+                    },
+                },
+            );
+
+            const body = (await response.json().catch(() => null)) as
+                | (Action & { message?: string })
+                | null;
+
+            if (response.ok && body) {
+                onChange(body);
+            } else {
+                setProblem(
+                    body?.message ?? 'That didn’t go through. Try again.',
+                );
+            }
+        } catch {
+            setProblem('That didn’t go through. Check your connection.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div
+            className={cn(
+                'rounded-xl border bg-background p-4',
+                action.status === 'dismissed' && 'opacity-60',
+            )}
+        >
+            <p className="flex items-center gap-2 text-sm font-medium">
+                <Icon
+                    className="size-4 shrink-0 text-muted-foreground"
+                    strokeWidth={1.75}
+                />
+                <span className="min-w-0 truncate">{action.heading}</span>
+            </p>
+
+            <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+                {action.changes.map((change) => (
+                    <Fragment key={change.label}>
+                        <dt className="text-muted-foreground">
+                            {change.label}
+                        </dt>
+                        <dd className="min-w-0 break-words whitespace-pre-wrap">
+                            {change.value}
+                        </dd>
+                    </Fragment>
+                ))}
+            </dl>
+
+            <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+                {action.status === 'pending' && (
+                    <>
+                        <Button
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => decide(confirmAction)}
+                        >
+                            {busy && <Spinner />}
+                            {creating ? 'Create task' : 'Update task'}
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => decide(dismissAction)}
+                        >
+                            Cancel
+                        </Button>
+                    </>
+                )}
+
+                {action.status === 'done' && (
+                    <p className="flex items-center gap-1.5 text-muted-foreground">
+                        <Check className="size-4 text-emerald-600 dark:text-emerald-400" />
+                        {creating ? 'Created' : 'Updated'}
+                        {action.task && (
+                            <Link
+                                href={action.task.url}
+                                className="font-medium text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground"
+                            >
+                                {action.task.key}
+                            </Link>
+                        )}
+                    </p>
+                )}
+
+                {action.status === 'dismissed' && (
+                    <p className="text-muted-foreground">Cancelled</p>
+                )}
+
+                {problem && (
+                    <p role="alert" className="text-destructive">
+                        {problem}
+                    </p>
+                )}
+            </div>
+        </div>
+    );
+}
+
 /** A saved chat, as the recent list shows it. */
 type RecentChat = {
     id: number;
@@ -242,7 +398,11 @@ type Props = {
     conversation: {
         id: number;
         title: string;
-        turns: { role: Turn['role']; content: string }[];
+        turns: {
+            role: Turn['role'];
+            content: string;
+            actions: Action[];
+        }[];
         tasks: Record<string, string>;
     } | null;
     recent: RecentChat[];
@@ -378,6 +538,7 @@ function Chat({ configured, conversation, recent }: Props) {
                             role: 'assistant',
                             content: update.data.answer,
                             tasks: update.data.tasks,
+                            actions: update.data.actions,
                         },
                     ]);
                 } else if (update.event === 'error') {
@@ -406,6 +567,17 @@ function Chat({ configured, conversation, recent }: Props) {
             }
         }
     };
+
+    // A card has been confirmed or cancelled: swap in how it now stands.
+    const updateAction = (changed: Action) =>
+        setTurns((current) =>
+            current.map((turn) => ({
+                ...turn,
+                actions: turn.actions?.map((action) =>
+                    action.id === changed.id ? changed : action,
+                ),
+            })),
+        );
 
     const submit = (event?: FormEvent) => {
         event?.preventDefault();
@@ -530,8 +702,16 @@ function Chat({ configured, conversation, recent }: Props) {
                                         className="mt-0.5 size-6 shrink-0"
                                         aria-hidden
                                     />
-                                    <div className="min-w-0 flex-1">
+                                    <div className="min-w-0 flex-1 space-y-3">
                                         <Answer turn={turn} />
+                                        {turn.actions?.map((action) => (
+                                            <ActionCard
+                                                key={action.id}
+                                                action={action}
+                                                teamSlug={currentTeam?.slug}
+                                                onChange={updateAction}
+                                            />
+                                        ))}
                                     </div>
                                 </div>
                             ),

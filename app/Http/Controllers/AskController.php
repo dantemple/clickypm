@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use Anthropic\Core\Exceptions\RateLimitException;
 use App\Assistant\Assistant;
+use App\Assistant\ConfirmAction;
+use App\Models\AskAction;
 use App\Models\AskConversation;
 use App\Models\AskMessage;
 use App\Models\Team;
@@ -40,7 +42,7 @@ class AskController extends Controller
         abort_unless(Assistant::availableTo($user, $current_team), 404);
 
         $conversation = $chat ? AskConversation::of($user, $current_team)->whereKey($chat)->firstOrFail() : null;
-        $messages = $conversation?->messages()->get() ?? collect();
+        $messages = $conversation?->messages()->with('actions')->get() ?? collect();
 
         return Inertia::render('ask', [
             // Without an API key the page explains itself instead of failing on send.
@@ -48,7 +50,11 @@ class AskController extends Controller
             'conversation' => $conversation ? [
                 'id' => $conversation->id,
                 'title' => $conversation->title,
-                'turns' => $messages->map(fn (AskMessage $message) => $message->only(['role', 'content'])),
+                'turns' => $messages->map(fn (AskMessage $message) => [
+                    'role' => $message->role,
+                    'content' => $message->content,
+                    'actions' => $message->actions->map->toActionData(),
+                ]),
                 // Worked out afresh, so links follow tasks that have since moved or gone.
                 'tasks' => (object) $assistant->taskLinks($user, $current_team, $messages->where('role', 'assistant')->implode('content', "\n")),
             ] : null,
@@ -106,25 +112,67 @@ class AskController extends Controller
         // Sent as it is written, so a long answer starts appearing at once.
         return response()->eventStream(function () use ($assistant, $user, $current_team, $conversation) {
             try {
-                foreach ($assistant->answer($user, $current_team, $conversation->history()) as $update) {
+                foreach ($assistant->answer($user, $current_team, $conversation) as $update) {
                     if ($update['event'] === 'done') {
-                        $conversation->messages()->create(['role' => 'assistant', 'content' => $update['data']['answer']]);
+                        $reply = $conversation->messages()->create(['role' => 'assistant', 'content' => $update['data']['answer']]);
+                        // The changes it proposed now belong to this reply.
+                        $conversation->actions()->whereNull('ask_message_id')->update(['ask_message_id' => $reply->id]);
                         $conversation->touch();
                         $update['data']['conversation'] = $conversation->id;
                     }
 
                     yield new StreamedEvent(event: $update['event'], data: $update['data']);
                 }
-            } catch (RateLimitException $exception) {
-                report($exception);
-
-                yield new StreamedEvent(event: 'error', data: ['message' => 'Too many questions are being asked right now. Try again in a minute.', 'conversation' => $conversation->id]);
             } catch (Throwable $exception) {
                 report($exception);
 
-                yield new StreamedEvent(event: 'error', data: ['message' => 'The answer didn\'t come through. Try again in a moment.', 'conversation' => $conversation->id]);
+                // With no reply to show them under, its proposals go too.
+                $conversation->actions()->whereNull('ask_message_id')->delete();
+
+                yield new StreamedEvent(event: 'error', data: [
+                    'message' => $exception instanceof RateLimitException
+                        ? 'Too many questions are being asked right now. Try again in a minute.'
+                        : 'The answer didn\'t come through. Try again in a moment.',
+                    'conversation' => $conversation->id,
+                ]);
             }
         }, ['X-Accel-Buffering' => 'no'], endStreamWith: null);
+    }
+
+    /**
+     * Carries out a change the assistant proposed in one of this person's chats.
+     */
+    public function confirm(Request $request, Team $current_team, int $action, ConfirmAction $confirm): JsonResponse
+    {
+        return response()->json($confirm->handle($request->user(), $this->action($request, $current_team, $action))->toActionData());
+    }
+
+    /**
+     * Turns a proposed change down, so it can no longer be confirmed.
+     */
+    public function dismiss(Request $request, Team $current_team, int $action): JsonResponse
+    {
+        $proposal = $this->action($request, $current_team, $action);
+
+        // Only a waiting proposal can be cancelled; a finished one stays as it is.
+        AskAction::whereKey($proposal->id)->where('status', AskAction::PENDING)->update(['status' => AskAction::DISMISSED]);
+
+        return response()->json($proposal->refresh()->toActionData());
+    }
+
+    /**
+     * A proposal from one of this person's own chats in this workspace.
+     */
+    private function action(Request $request, Team $team, int $id): AskAction
+    {
+        $user = $request->user();
+
+        abort_unless(Assistant::availableTo($user, $team), 404);
+
+        return AskAction::query()
+            ->whereKey($id)
+            ->whereIn('ask_conversation_id', AskConversation::of($user, $team)->select('id'))
+            ->firstOrFail();
     }
 
     /**
