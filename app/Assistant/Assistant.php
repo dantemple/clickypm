@@ -2,9 +2,14 @@
 
 namespace App\Assistant;
 
+use Anthropic\Beta\Messages\BetaMessage;
+use Anthropic\Beta\Messages\BetaRawContentBlockDeltaEvent;
+use Anthropic\Beta\Messages\BetaRawContentBlockStartEvent;
 use Anthropic\Beta\Messages\BetaTextBlock;
+use Anthropic\Beta\Messages\BetaTextDelta;
 use Anthropic\Beta\Messages\BetaToolUseBlock;
 use Anthropic\Client;
+use Anthropic\Lib\Streaming\MessageAccumulator;
 use App\Assistant\Tools\FindTasks;
 use App\Assistant\Tools\GetTask;
 use App\Assistant\Tools\ListProjects;
@@ -16,6 +21,7 @@ use App\Models\Task;
 use App\Models\Team;
 use App\Models\User;
 use App\Support\TaskReference;
+use Generator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -67,9 +73,13 @@ class Assistant
 
     /**
      * @param  list<array{role: 'user'|'assistant', content: string}>  $conversation  Ends with the question to answer.
-     * @return array{answer: string, tasks: array<string, string>, lookups: array<int, string>}
+     * @return Generator<int, array{event: 'lookup'|'text'|'done', data: array<string, mixed>}>
+     *
+     * Yields what happens as it happens: a "lookup" each time the model
+     * reaches for a tool, the answer's "text" a few words at a time, and
+     * "done" with the finished answer and where its task keys lead.
      */
-    public function answer(User $user, Team $team, array $conversation): array
+    public function answer(User $user, Team $team, array $conversation): Generator
     {
         /** @var array<string, Tool> $tools */
         $tools = [];
@@ -88,7 +98,7 @@ class Assistant
         for ($round = 1; ; $round++) {
             $lastRound = $round > self::MAX_ROUNDS;
 
-            $response = $this->client->beta->messages->create(
+            $stream = $this->client->beta->messages->createStream(
                 maxTokens: 16000,
                 // The SDK's own guide sends the reply's blocks straight back like this.
                 messages: $messages, // @phpstan-ignore argument.type
@@ -102,6 +112,21 @@ class Assistant
                 fallbacks: 'default',
                 betas: ['server-side-fallback-2026-07-01'],
             );
+
+            $reply = MessageAccumulator::forBetaMessages();
+
+            foreach ($stream as $event) {
+                $reply->accumulate($event);
+
+                if ($event instanceof BetaRawContentBlockStartEvent && $event->contentBlock instanceof BetaToolUseBlock) {
+                    yield ['event' => 'lookup', 'data' => ['tool' => $event->contentBlock->name]];
+                } elseif ($event instanceof BetaRawContentBlockDeltaEvent && $event->delta instanceof BetaTextDelta) {
+                    yield ['event' => 'text', 'data' => ['text' => $event->delta->text]];
+                }
+            }
+
+            /** @var BetaMessage $response */
+            $response = $reply->message();
 
             $tokens['in'] += $response->usage->inputTokens;
             $tokens['out'] += $response->usage->outputTokens;
@@ -145,11 +170,11 @@ class Assistant
             $answer = 'Sorry, I couldn\'t put an answer together for that. Try asking it another way.';
         }
 
-        return [
+        yield ['event' => 'done', 'data' => [
             'answer' => $answer,
             'tasks' => $this->taskLinks($user, $team, $answer),
             'lookups' => $lookups,
-        ];
+        ]];
     }
 
     /**

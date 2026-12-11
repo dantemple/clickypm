@@ -57,7 +57,11 @@ class AskTest extends TestCase
 
         $this->app->bind(Client::class, fn () => new Client(
             apiKey: 'test-key',
-            requestOptions: ['transporter' => new GuzzleClient(['handler' => $stack]), 'maxRetries' => 0],
+            requestOptions: [
+                'transporter' => new GuzzleClient(['handler' => $stack]),
+                'streamingTransporter' => new GuzzleClient(['handler' => $stack, 'stream' => true]),
+                'maxRetries' => 0,
+            ],
         ));
     }
 
@@ -66,16 +70,42 @@ class AskTest extends TestCase
      */
     private function reply(array $content, string $stopReason = 'end_turn'): Response
     {
-        return new Response(200, ['Content-Type' => 'application/json'], json_encode([
+        // The API streams a reply as events: the message opens, each block
+        // arrives in pieces, then the message closes with why it stopped.
+        $events = [['type' => 'message_start', 'message' => [
             'id' => 'msg_'.fake()->uuid(),
             'type' => 'message',
             'role' => 'assistant',
             'model' => 'claude-opus-5-5',
-            'content' => $content,
-            'stop_reason' => $stopReason,
+            'content' => [],
+            'stop_reason' => null,
             'stop_sequence' => null,
-            'usage' => ['input_tokens' => 100, 'output_tokens' => 20],
-        ]));
+            'usage' => ['input_tokens' => 100, 'output_tokens' => 1],
+        ]]];
+
+        foreach ($content as $index => $block) {
+            if ($block['type'] === 'text') {
+                $events[] = ['type' => 'content_block_start', 'index' => $index, 'content_block' => ['type' => 'text', 'text' => '']];
+
+                // Split in two so the pieces have to be joined back up.
+                foreach (mb_str_split($block['text'], max(1, (int) ceil(mb_strlen($block['text']) / 2))) as $piece) {
+                    $events[] = ['type' => 'content_block_delta', 'index' => $index, 'delta' => ['type' => 'text_delta', 'text' => $piece]];
+                }
+            } else {
+                $events[] = ['type' => 'content_block_start', 'index' => $index, 'content_block' => [...$block, 'input' => (object) []]];
+                $events[] = ['type' => 'content_block_delta', 'index' => $index, 'delta' => ['type' => 'input_json_delta', 'partial_json' => json_encode($block['input'])]];
+            }
+
+            $events[] = ['type' => 'content_block_stop', 'index' => $index];
+        }
+
+        $events[] = ['type' => 'message_delta', 'delta' => ['stop_reason' => $stopReason, 'stop_sequence' => null], 'usage' => ['output_tokens' => 20]];
+        $events[] = ['type' => 'message_stop'];
+
+        return new Response(200, ['Content-Type' => 'text/event-stream'], implode('', array_map(
+            fn (array $event) => "event: {$event['type']}\ndata: ".json_encode($event)."\n\n",
+            $events,
+        )));
     }
 
     /**
@@ -95,6 +125,20 @@ class AskTest extends TestCase
     {
         return $this->actingAs($user ?? $this->user)
             ->postJson(route('ask.answer', $this->team), ['messages' => [['role' => 'user', 'content' => $question]]]);
+    }
+
+    /**
+     * The events the endpoint streamed back, as [name, data] pairs.
+     *
+     * @return array<int, array{0: string, 1: array<string, mixed>}>
+     */
+    private function streamed(TestResponse $response): array
+    {
+        $response->assertOk()->assertHeader('Content-Type', 'text/event-stream; charset=utf-8');
+
+        preg_match_all('/^event: (\w+)\ndata: (.+)$/m', $response->streamedContent(), $matches, PREG_SET_ORDER);
+
+        return array_map(fn (array $match) => [$match[1], json_decode($match[2], true)], $matches);
     }
 
     /**
@@ -156,14 +200,19 @@ class AskTest extends TestCase
             $this->says("One task is overdue: **Fix the footer** (WEB-{$late->number}). GHOST-9 is not real."),
         ]);
 
-        $this->ask('What is overdue?')
-            ->assertOk()
-            ->assertExactJson([
-                'answer' => "One task is overdue: **Fix the footer** (WEB-{$late->number}). GHOST-9 is not real.",
-                // Only keys that are real tasks become links.
-                'tasks' => ["WEB-{$late->number}" => route('projects.show', [$this->team, $project, 'task' => $late->id])],
-                'lookups' => ['find_tasks'],
-            ]);
+        $answer = "One task is overdue: **Fix the footer** (WEB-{$late->number}). GHOST-9 is not real.";
+        $events = $this->streamed($this->ask('What is overdue?'));
+
+        // The lookup is announced, the answer arrives in pieces, then whole.
+        $this->assertSame(['lookup', 'text', 'text', 'done'], array_column($events, 0));
+        $this->assertSame(['tool' => 'find_tasks'], $events[0][1]);
+        $this->assertSame($answer, $events[1][1]['text'].$events[2][1]['text']);
+        $this->assertSame([
+            'answer' => $answer,
+            // Only keys that are real tasks become links.
+            'tasks' => ["WEB-{$late->number}" => route('projects.show', [$this->team, $project, 'task' => $late->id])],
+            'lookups' => ['find_tasks'],
+        ], $events[3][1]);
 
         $this->assertCount(2, $this->sent);
 
@@ -188,7 +237,9 @@ class AskTest extends TestCase
             $this->says('I could not find that person.'),
         ]);
 
-        $this->ask('What is Nobody Real doing?')->assertOk()->assertJsonPath('answer', 'I could not find that person.');
+        $events = $this->streamed($this->ask('What is Nobody Real doing?'));
+
+        $this->assertSame('I could not find that person.', last($events)[1]['answer']);
 
         $result = $this->sentBody(1)['messages'][2]['content'][0];
         $this->assertTrue($result['is_error']);
@@ -202,7 +253,9 @@ class AskTest extends TestCase
             $this->says('Here is what I found.'),
         ]);
 
-        $this->ask('Tell me everything')->assertOk()->assertJsonPath('answer', 'Here is what I found.');
+        $events = $this->streamed($this->ask('Tell me everything'));
+
+        $this->assertSame('Here is what I found.', last($events)[1]['answer']);
 
         $this->assertCount(Assistant::MAX_ROUNDS + 1, $this->sent);
         $this->assertSame('auto', $this->sentBody(Assistant::MAX_ROUNDS - 1)['tool_choice']['type']);
@@ -215,7 +268,12 @@ class AskTest extends TestCase
             new Response(500, ['Content-Type' => 'application/json'], json_encode(['type' => 'error', 'error' => ['type' => 'api_error', 'message' => 'Boom']])),
         ]);
 
-        $this->ask('What is overdue?')->assertStatus(502)->assertJsonPath('message', 'The answer didn\'t come through. Try again in a moment.');
+        // The stream has already begun by the time the API fails, so the
+        // failure arrives as an event rather than a status.
+        $this->assertSame(
+            [['error', ['message' => 'The answer didn\'t come through. Try again in a moment.']]],
+            $this->streamed($this->ask('What is overdue?')),
+        );
     }
 
     public function test_a_workspace_has_a_daily_allowance()
@@ -223,7 +281,7 @@ class AskTest extends TestCase
         config(['services.anthropic.daily_questions' => 1]);
         $this->claudeReplies([$this->says('First.')]);
 
-        $this->ask('One')->assertOk();
+        $this->streamed($this->ask('One'));
         $this->ask('Two')->assertStatus(429);
         $this->assertCount(1, $this->sent);
     }

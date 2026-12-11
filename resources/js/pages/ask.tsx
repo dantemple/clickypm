@@ -55,10 +55,69 @@ type Turn = {
     tasks?: Record<string, string>;
 };
 
-type AnswerResponse = {
-    answer: string;
-    tasks: Record<string, string>;
+/** What the server sends while it works on an answer, as server-sent events. */
+type AnswerEvent =
+    | { event: 'lookup'; data: { tool: string } }
+    | { event: 'text'; data: { text: string } }
+    | {
+          event: 'done';
+          data: { answer: string; tasks: Record<string, string> };
+      }
+    | { event: 'error'; data: { message: string } };
+
+/** What to say while each kind of lookup runs. */
+const LOOKUPS: Record<string, string> = {
+    find_tasks: 'Looking up tasks…',
+    get_task: 'Reading a task…',
+    search_text: 'Searching the workspace…',
+    list_projects: 'Checking your projects…',
+    recent_activity: 'Checking recent activity…',
 };
+
+const WORKING = 'Looking through your workspace…';
+const FAILED = 'The answer didn’t come through. Try again in a moment.';
+
+/** Reads a server-sent event stream, one parsed event at a time. */
+async function* events(
+    body: ReadableStream<Uint8Array>,
+): AsyncGenerator<AnswerEvent> {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    for (;;) {
+        const { value, done } = await reader.read();
+
+        if (done) {
+            return;
+        }
+
+        buffer += decoder.decode(value, { stream: true });
+
+        // Events are separated by a blank line.
+        for (
+            let gap = buffer.indexOf('\n\n');
+            gap !== -1;
+            gap = buffer.indexOf('\n\n')
+        ) {
+            const lines = buffer.slice(0, gap).split('\n');
+            buffer = buffer.slice(gap + 2);
+
+            const event = lines
+                .find((line) => line.startsWith('event:'))
+                ?.slice(6)
+                .trim();
+            const data = lines
+                .filter((line) => line.startsWith('data:'))
+                .map((line) => line.slice(5).trimStart())
+                .join('\n');
+
+            if (event && data) {
+                yield { event, data: JSON.parse(data) } as AnswerEvent;
+            }
+        }
+    }
+}
 
 /** The most turns sent back with a question; older ones drop off. */
 const MAX_TURNS = 30;
@@ -172,6 +231,10 @@ export default function Ask({ configured }: { configured: boolean }) {
     const [turns, setTurns] = useState<Turn[]>([]);
     const [pending, setPending] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // The answer on its way: what has been written so far, and before any
+    // of it arrives, what is being looked up.
+    const [draft, setDraft] = useState('');
+    const [status, setStatus] = useState(WORKING);
     const input = useRef<HTMLTextAreaElement>(null);
     const end = useRef<HTMLDivElement>(null);
     // Lets "New chat" drop an answer that is still on its way.
@@ -183,7 +246,7 @@ export default function Ask({ configured }: { configured: boolean }) {
     // Keep the newest turn, or the "thinking" line, in view.
     useEffect(() => {
         end.current?.scrollIntoView({ block: 'end' });
-    }, [turns, pending, error]);
+    }, [turns, pending, error, draft, status]);
 
     useEffect(() => () => request.current?.abort(), []);
 
@@ -195,13 +258,15 @@ export default function Ask({ configured }: { configured: boolean }) {
         setTurns(next);
         setQuestion('');
         setError(null);
+        setDraft('');
+        setStatus(WORKING);
         setPending(true);
 
         try {
             const response = await fetch(answerRoute.url(currentTeam?.slug), {
                 method: 'POST',
                 headers: {
-                    Accept: 'application/json',
+                    Accept: 'text/event-stream, application/json',
                     'Content-Type': 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
                     'X-XSRF-TOKEN': csrfToken(),
@@ -214,24 +279,47 @@ export default function Ask({ configured }: { configured: boolean }) {
                 signal: controller.signal,
             });
 
-            const body = (await response.json().catch(() => null)) as
-                | (Partial<AnswerResponse> & { message?: string })
-                | null;
+            // Refusals before any answer starts (limits, validation) are plain JSON.
+            if (!response.ok || !response.body) {
+                const body = (await response.json().catch(() => null)) as {
+                    message?: string;
+                } | null;
 
-            if (response.ok && body?.answer) {
-                setTurns([
-                    ...next,
-                    {
-                        role: 'assistant',
-                        content: body.answer,
-                        tasks: body.tasks ?? {},
-                    },
-                ]);
-            } else {
-                setError(
-                    body?.message ??
-                        'The answer didn’t come through. Try again in a moment.',
-                );
+                setError(body?.message ?? FAILED);
+
+                return;
+            }
+
+            let written = '';
+            let finished = false;
+
+            for await (const update of events(response.body)) {
+                if (update.event === 'text') {
+                    written += update.data.text;
+                    setDraft(written);
+                } else if (update.event === 'lookup') {
+                    // Anything said before a lookup was thinking aloud, not the answer.
+                    written = '';
+                    setDraft('');
+                    setStatus(LOOKUPS[update.data.tool] ?? WORKING);
+                } else if (update.event === 'done') {
+                    finished = true;
+                    setTurns([
+                        ...next,
+                        {
+                            role: 'assistant',
+                            content: update.data.answer,
+                            tasks: update.data.tasks,
+                        },
+                    ]);
+                } else if (update.event === 'error') {
+                    finished = true;
+                    setError(update.data.message);
+                }
+            }
+
+            if (!finished) {
+                setError(FAILED);
             }
         } catch {
             if (!controller.signal.aborted) {
@@ -276,6 +364,7 @@ export default function Ask({ configured }: { configured: boolean }) {
         request.current?.abort();
         request.current = null;
         setTurns([]);
+        setDraft('');
         setPending(false);
         setError(null);
         setQuestion('');
@@ -350,7 +439,7 @@ export default function Ask({ configured }: { configured: boolean }) {
                                     </p>
                                 </div>
                             ) : (
-                                <div key={index} className="rise-in flex gap-3">
+                                <div key={index} className="flex gap-3">
                                     <AppLogoIcon
                                         className="mt-0.5 size-6 shrink-0"
                                         aria-hidden
@@ -362,16 +451,32 @@ export default function Ask({ configured }: { configured: boolean }) {
                             ),
                         )}
 
-                        {pending && (
-                            <div className="flex items-center gap-3 text-sm text-muted-foreground">
-                                <AppLogoIcon
-                                    className="size-6 shrink-0"
-                                    aria-hidden
-                                />
-                                <Spinner aria-label="Working on it" />
-                                Looking through your workspace…
-                            </div>
-                        )}
+                        {pending &&
+                            (draft ? (
+                                <div className="flex gap-3">
+                                    <AppLogoIcon
+                                        className="mt-0.5 size-6 shrink-0"
+                                        aria-hidden
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                        <Answer
+                                            turn={{
+                                                role: 'assistant',
+                                                content: draft,
+                                            }}
+                                        />
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="flex items-center gap-3 text-sm text-muted-foreground">
+                                    <AppLogoIcon
+                                        className="size-6 shrink-0"
+                                        aria-hidden
+                                    />
+                                    <Spinner aria-label="Working on it" />
+                                    {status}
+                                </div>
+                            ))}
 
                         {error && (
                             <p

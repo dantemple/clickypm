@@ -31,7 +31,11 @@ class AppServiceProvider extends ServiceProvider
         // A slow answer is cut off rather than left to hold a worker.
         $this->app->bind(AnthropicClient::class, fn () => new AnthropicClient(
             apiKey: (string) config('services.anthropic.key'),
-            requestOptions: ['transporter' => new GuzzleClient(['timeout' => 90])],
+            requestOptions: [
+                'transporter' => new GuzzleClient(['timeout' => 90]),
+                // Answers are streamed: wait so long for one to start, and so long between pieces.
+                'streamingTransporter' => new GuzzleClient(['stream' => true, 'timeout' => 60, 'read_timeout' => 60]),
+            ],
         ));
 
         // Broadcast once per request or command, after the work is done.

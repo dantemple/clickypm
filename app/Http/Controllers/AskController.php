@@ -2,16 +2,18 @@
 
 namespace App\Http\Controllers;
 
-use Anthropic\Core\Exceptions\APIException;
 use Anthropic\Core\Exceptions\RateLimitException;
 use App\Assistant\Assistant;
 use App\Models\Team;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\StreamedEvent;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 /**
  * The page where people put questions about the workspace's projects and
@@ -29,7 +31,7 @@ class AskController extends Controller
         ]);
     }
 
-    public function answer(Request $request, Team $current_team, Assistant $assistant): JsonResponse
+    public function answer(Request $request, Team $current_team, Assistant $assistant): JsonResponse|StreamedResponse
     {
         abort_unless(Assistant::availableTo($request->user(), $current_team), 404);
         abort_unless(Assistant::configured(), 503, 'Answers aren\'t set up on this server yet.');
@@ -52,16 +54,23 @@ class AskController extends Controller
 
         RateLimiter::hit($allowance, 86400);
 
-        try {
-            return response()->json($assistant->answer($request->user(), $current_team, $validated['messages']));
-        } catch (RateLimitException $exception) {
-            report($exception);
+        $user = $request->user();
 
-            return response()->json(['message' => 'Too many questions are being asked right now. Try again in a minute.'], 503);
-        } catch (APIException $exception) {
-            report($exception);
+        // Sent as it is written, so a long answer starts appearing at once.
+        return response()->eventStream(function () use ($assistant, $user, $current_team, $validated) {
+            try {
+                foreach ($assistant->answer($user, $current_team, $validated['messages']) as $update) {
+                    yield new StreamedEvent(event: $update['event'], data: $update['data']);
+                }
+            } catch (RateLimitException $exception) {
+                report($exception);
 
-            return response()->json(['message' => 'The answer didn\'t come through. Try again in a moment.'], 502);
-        }
+                yield new StreamedEvent(event: 'error', data: ['message' => 'Too many questions are being asked right now. Try again in a minute.']);
+            } catch (Throwable $exception) {
+                report($exception);
+
+                yield new StreamedEvent(event: 'error', data: ['message' => 'The answer didn\'t come through. Try again in a moment.']);
+            }
+        }, ['X-Accel-Buffering' => 'no'], endStreamWith: null);
     }
 }
