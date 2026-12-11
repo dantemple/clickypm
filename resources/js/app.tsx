@@ -29,6 +29,9 @@ void createInertiaApp({
         switch (true) {
             case name.startsWith('auth/'):
             case name === 'no-workspace':
+            // Errors can happen before anyone is signed in or any shared
+            // data is loaded, so they get the layout that needs neither.
+            case name === 'error':
                 return AuthLayout;
             case name.startsWith('settings/'):
             case name.startsWith('teams/'):
