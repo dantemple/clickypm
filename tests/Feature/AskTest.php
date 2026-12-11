@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use Anthropic\Client;
 use App\Assistant\Assistant;
 use App\Enums\TeamRole;
+use App\Models\AskConversation;
+use App\Models\AskMessage;
 use App\Models\Project;
 use App\Models\Task;
 use App\Models\Team;
@@ -121,10 +123,10 @@ class AskTest extends TestCase
         return $this->reply([['type' => 'text', 'text' => $text]]);
     }
 
-    private function ask(string $question, ?User $user = null): TestResponse
+    private function ask(string $question, ?User $user = null, ?int $conversation = null): TestResponse
     {
         return $this->actingAs($user ?? $this->user)
-            ->postJson(route('ask.answer', $this->team), ['messages' => [['role' => 'user', 'content' => $question]]]);
+            ->postJson(route('ask.answer', $this->team), ['question' => $question, 'conversation' => $conversation]);
     }
 
     /**
@@ -212,6 +214,7 @@ class AskTest extends TestCase
             // Only keys that are real tasks become links.
             'tasks' => ["WEB-{$late->number}" => route('projects.show', [$this->team, $project, 'task' => $late->id])],
             'lookups' => ['find_tasks'],
+            'conversation' => AskConversation::sole()->id,
         ], $events[3][1]);
 
         $this->assertCount(2, $this->sent);
@@ -271,7 +274,7 @@ class AskTest extends TestCase
         // The stream has already begun by the time the API fails, so the
         // failure arrives as an event rather than a status.
         $this->assertSame(
-            [['error', ['message' => 'The answer didn\'t come through. Try again in a moment.']]],
+            [['error', ['message' => 'The answer didn\'t come through. Try again in a moment.', 'conversation' => 1]]],
             $this->streamed($this->ask('What is overdue?')),
         );
     }
@@ -286,14 +289,122 @@ class AskTest extends TestCase
         $this->assertCount(1, $this->sent);
     }
 
-    public function test_the_conversation_must_end_with_a_question()
+    public function test_a_question_is_required()
     {
-        $this->actingAs($this->user)
-            ->postJson(route('ask.answer', $this->team), ['messages' => [['role' => 'assistant', 'content' => 'Hello']]])
-            ->assertStatus(422);
+        $this->ask('')->assertStatus(422);
+        $this->ask(str_repeat('a', 4001))->assertStatus(422);
+
+        $this->assertSame(0, AskConversation::count());
+    }
+
+    public function test_a_chat_is_saved_and_named_after_its_first_question()
+    {
+        $this->claudeReplies([$this->says('Nothing is overdue.'), $this->says('Yes, quite sure.')]);
+
+        $first = $this->streamed($this->ask("  What is\n overdue?  "));
+        $conversation = AskConversation::sole();
+
+        $this->assertSame('What is overdue?', $conversation->title);
+        $this->assertTrue($conversation->user->is($this->user));
+        $this->assertTrue($conversation->team->is($this->team));
+        $this->assertSame($conversation->id, last($first)[1]['conversation']);
+
+        $this->streamed($this->ask('Are you sure?', conversation: $conversation->id));
+
+        $this->assertSame(1, AskConversation::count());
+        $this->assertSame(
+            [['user', "What is\n overdue?"], ['assistant', 'Nothing is overdue.'], ['user', 'Are you sure?'], ['assistant', 'Yes, quite sure.']],
+            $conversation->messages()->get()->map(fn (AskMessage $message) => [$message->role, $message->content])->all(),
+        );
+
+        // The follow-up went to the model with the saved turns before it.
+        $this->assertSame([
+            ['role' => 'user', 'content' => "What is\n overdue?"],
+            ['role' => 'assistant', 'content' => 'Nothing is overdue.'],
+            ['role' => 'user', 'content' => 'Are you sure?'],
+        ], $this->sentBody(1)['messages']);
+    }
+
+    public function test_a_question_is_kept_even_when_the_answer_fails()
+    {
+        $this->claudeReplies([new Response(500, ['Content-Type' => 'application/json'], '{}')]);
+
+        $this->streamed($this->ask('What is overdue?'));
+
+        $this->assertSame(['user'], AskConversation::sole()->messages()->pluck('role')->all());
+    }
+
+    public function test_only_the_latest_turns_go_back_to_the_model()
+    {
+        $conversation = AskConversation::create(['team_id' => $this->team->id, 'user_id' => $this->user->id, 'title' => 'Long chat']);
+
+        foreach (range(1, AskConversation::HISTORY + 4) as $turn) {
+            $conversation->messages()->create(['role' => $turn % 2 ? 'user' : 'assistant', 'content' => "Turn {$turn}"]);
+        }
+
+        $this->claudeReplies([$this->says('Noted.')]);
+        $this->streamed($this->ask('One more', conversation: $conversation->id));
+
+        $messages = $this->sentBody(0)['messages'];
+
+        $this->assertLessThanOrEqual(AskConversation::HISTORY, count($messages));
+        $this->assertSame('user', $messages[0]['role']);
+        $this->assertSame('One more', last($messages)['content']);
+    }
+
+    public function test_the_page_lists_recent_chats_and_reopens_one()
+    {
+        $project = Project::factory()->for($this->team)->create(['key' => 'WEB']);
+        $task = Task::factory()->for($project)->create();
+
+        $older = AskConversation::create(['team_id' => $this->team->id, 'user_id' => $this->user->id, 'title' => 'Older chat']);
+        $older->forceFill(['updated_at' => now()->subDays(3)])->save();
+        $newer = AskConversation::create(['team_id' => $this->team->id, 'user_id' => $this->user->id, 'title' => 'Newer chat']);
+        $newer->messages()->create(['role' => 'user', 'content' => 'What is next?']);
+        $newer->messages()->create(['role' => 'assistant', 'content' => "Look at WEB-{$task->number}."]);
+
+        // Someone else's chat, and one of mine in another workspace.
+        $colleague = User::factory()->create();
+        $this->team->members()->attach($colleague, ['role' => TeamRole::Member->value]);
+        $theirs = AskConversation::create(['team_id' => $this->team->id, 'user_id' => $colleague->id, 'title' => 'Not mine']);
+        $elsewhere = Team::factory()->create();
+        AskConversation::create(['team_id' => $elsewhere->id, 'user_id' => $this->user->id, 'title' => 'Another workspace']);
 
         $this->actingAs($this->user)
-            ->postJson(route('ask.answer', $this->team), ['messages' => []])
-            ->assertStatus(422);
+            ->get(route('ask', $this->team))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('conversation', null)
+                ->where('recent.0.title', 'Newer chat')
+                ->where('recent.1.title', 'Older chat')
+                ->count('recent', 2));
+
+        $this->actingAs($this->user)
+            ->get(route('ask.chats.show', [$this->team, $newer]))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('conversation.id', $newer->id)
+                ->where('conversation.turns.1.content', "Look at WEB-{$task->number}.")
+                ->where("conversation.tasks.WEB-{$task->number}", route('projects.show', [$this->team, $project, 'task' => $task->id])));
+
+        $this->actingAs($this->user)->get(route('ask.chats.show', [$this->team, $theirs]))->assertNotFound();
+        $this->ask('Hello', conversation: $theirs->id)->assertNotFound();
+    }
+
+    public function test_a_chat_can_be_deleted_by_its_owner_only()
+    {
+        $conversation = AskConversation::create(['team_id' => $this->team->id, 'user_id' => $this->user->id, 'title' => 'Mine']);
+        $conversation->messages()->create(['role' => 'user', 'content' => 'Hello']);
+
+        $colleague = User::factory()->create();
+        $this->team->members()->attach($colleague, ['role' => TeamRole::Member->value]);
+
+        $this->actingAs($colleague)->delete(route('ask.chats.destroy', [$this->team, $conversation]))->assertNotFound();
+        $this->assertSame(1, AskConversation::count());
+
+        $this->actingAs($this->user)
+            ->delete(route('ask.chats.destroy', [$this->team, $conversation]))
+            ->assertRedirect(route('ask', $this->team));
+
+        $this->assertSame(0, AskConversation::count());
+        $this->assertSame(0, AskMessage::count());
     }
 }

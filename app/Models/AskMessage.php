@@ -1,0 +1,27 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/**
+ * One turn of a saved chat: a question, or the assistant's answer to it.
+ *
+ * @property int $id
+ * @property int $ask_conversation_id
+ * @property 'user'|'assistant' $role
+ * @property string $content
+ */
+#[Fillable(['role', 'content'])]
+class AskMessage extends Model
+{
+    /**
+     * @return BelongsTo<AskConversation, $this>
+     */
+    public function conversation(): BelongsTo
+    {
+        return $this->belongsTo(AskConversation::class, 'ask_conversation_id');
+    }
+}

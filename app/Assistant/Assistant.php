@@ -238,12 +238,12 @@ class Assistant
     }
 
     /**
-     * Where each task key mentioned in the answer leads, for the keys that
-     * are real tasks this person can open.
+     * Where each task key mentioned in some answer text leads, for the keys
+     * that are real tasks this person can open.
      *
      * @return array<string, string>
      */
-    private function taskLinks(User $user, Team $team, string $answer): array
+    public function taskLinks(User $user, Team $team, string $answer): array
     {
         $isClient = $user->isClientOf($team);
         $links = [];

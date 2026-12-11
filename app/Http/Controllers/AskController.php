@@ -4,12 +4,15 @@ namespace App\Http\Controllers;
 
 use Anthropic\Core\Exceptions\RateLimitException;
 use App\Assistant\Assistant;
+use App\Models\AskConversation;
+use App\Models\AskMessage;
 use App\Models\Team;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\StreamedEvent;
 use Illuminate\Support\Facades\RateLimiter;
-use Illuminate\Validation\Rule;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -17,33 +20,67 @@ use Throwable;
 
 /**
  * The page where people put questions about the workspace's projects and
- * tasks, and the endpoint that answers them. Part of the Ask module.
+ * tasks, the endpoint that answers them, and the chats it saves. Part of
+ * the Ask module.
  */
 class AskController extends Controller
 {
-    public function show(Request $request, Team $current_team): Response
+    /**
+     * How many recent chats the page lists.
+     */
+    private const RECENT = 8;
+
+    /**
+     * A fresh chat, or with $chat one of this person's saved ones.
+     */
+    public function show(Request $request, Team $current_team, Assistant $assistant, ?int $chat = null): Response
     {
-        abort_unless(Assistant::availableTo($request->user(), $current_team), 404);
+        $user = $request->user();
+
+        abort_unless(Assistant::availableTo($user, $current_team), 404);
+
+        $conversation = $chat ? AskConversation::of($user, $current_team)->whereKey($chat)->firstOrFail() : null;
+        $messages = $conversation?->messages()->get() ?? collect();
 
         return Inertia::render('ask', [
             // Without an API key the page explains itself instead of failing on send.
             'configured' => Assistant::configured(),
+            'conversation' => $conversation ? [
+                'id' => $conversation->id,
+                'title' => $conversation->title,
+                'turns' => $messages->map(fn (AskMessage $message) => $message->only(['role', 'content'])),
+                // Worked out afresh, so links follow tasks that have since moved or gone.
+                'tasks' => (object) $assistant->taskLinks($user, $current_team, $messages->where('role', 'assistant')->implode('content', "\n")),
+            ] : null,
+            'recent' => AskConversation::of($user, $current_team)
+                ->latest('updated_at')
+                ->latest('id')
+                ->limit(self::RECENT)
+                ->get()
+                ->map(fn (AskConversation $recent) => [
+                    'id' => $recent->id,
+                    'title' => $recent->title,
+                    'updated_at' => $recent->updated_at?->toIso8601String(),
+                ]),
         ]);
     }
 
     public function answer(Request $request, Team $current_team, Assistant $assistant): JsonResponse|StreamedResponse
     {
-        abort_unless(Assistant::availableTo($request->user(), $current_team), 404);
+        $user = $request->user();
+
+        abort_unless(Assistant::availableTo($user, $current_team), 404);
         abort_unless(Assistant::configured(), 503, 'Answers aren\'t set up on this server yet.');
 
-        // The conversation so far, as plain text turns, ending with the new question.
         $validated = $request->validate([
-            'messages' => ['required', 'array', 'min:1', 'max:30'],
-            'messages.*.role' => ['required', Rule::in(['user', 'assistant'])],
-            'messages.*.content' => ['required', 'string', 'max:6000'],
+            'question' => ['required', 'string', 'max:4000'],
+            // The saved chat this continues; left out, a new one is started.
+            'conversation' => ['nullable', 'integer'],
         ]);
 
-        abort_unless(last($validated['messages'])['role'] === 'user', 422, 'The last message must be a question.');
+        $conversation = isset($validated['conversation'])
+            ? AskConversation::of($user, $current_team)->whereKey($validated['conversation'])->firstOrFail()
+            : null;
 
         // Each question costs money, so a workspace gets so many a day.
         $allowance = 'ask:'.$current_team->id.':'.today()->toDateString();
@@ -54,23 +91,53 @@ class AskController extends Controller
 
         RateLimiter::hit($allowance, 86400);
 
-        $user = $request->user();
+        $question = trim($validated['question']);
+
+        // A chat is named after the question that opened it.
+        $conversation ??= AskConversation::create([
+            'team_id' => $current_team->id,
+            'user_id' => $user->id,
+            'title' => Str::limit(Str::squish($question), 80),
+        ]);
+
+        $conversation->messages()->create(['role' => 'user', 'content' => $question]);
+        $conversation->touch();
 
         // Sent as it is written, so a long answer starts appearing at once.
-        return response()->eventStream(function () use ($assistant, $user, $current_team, $validated) {
+        return response()->eventStream(function () use ($assistant, $user, $current_team, $conversation) {
             try {
-                foreach ($assistant->answer($user, $current_team, $validated['messages']) as $update) {
+                foreach ($assistant->answer($user, $current_team, $conversation->history()) as $update) {
+                    if ($update['event'] === 'done') {
+                        $conversation->messages()->create(['role' => 'assistant', 'content' => $update['data']['answer']]);
+                        $conversation->touch();
+                        $update['data']['conversation'] = $conversation->id;
+                    }
+
                     yield new StreamedEvent(event: $update['event'], data: $update['data']);
                 }
             } catch (RateLimitException $exception) {
                 report($exception);
 
-                yield new StreamedEvent(event: 'error', data: ['message' => 'Too many questions are being asked right now. Try again in a minute.']);
+                yield new StreamedEvent(event: 'error', data: ['message' => 'Too many questions are being asked right now. Try again in a minute.', 'conversation' => $conversation->id]);
             } catch (Throwable $exception) {
                 report($exception);
 
-                yield new StreamedEvent(event: 'error', data: ['message' => 'The answer didn\'t come through. Try again in a moment.']);
+                yield new StreamedEvent(event: 'error', data: ['message' => 'The answer didn\'t come through. Try again in a moment.', 'conversation' => $conversation->id]);
             }
         }, ['X-Accel-Buffering' => 'no'], endStreamWith: null);
+    }
+
+    /**
+     * Deletes one of this person's saved chats for good.
+     */
+    public function destroy(Request $request, Team $current_team, int $chat): RedirectResponse
+    {
+        $user = $request->user();
+
+        abort_unless(Assistant::availableTo($user, $current_team), 404);
+
+        AskConversation::of($user, $current_team)->whereKey($chat)->firstOrFail()->delete();
+
+        return to_route('ask', $current_team);
     }
 }

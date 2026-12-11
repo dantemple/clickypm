@@ -1,10 +1,12 @@
-import { Head, Link, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     ArrowUp,
     CalendarClock,
     CircleCheck,
+    MessageSquare,
     Search,
     SquarePen,
+    Trash2,
     TriangleAlert,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -16,6 +18,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { ask } from '@/routes';
 import { answer as answerRoute } from '@/routes/ask';
+import { destroy as destroyChat, show as showChat } from '@/routes/ask/chats';
 
 type Suggestion = {
     icon: LucideIcon;
@@ -61,9 +64,13 @@ type AnswerEvent =
     | { event: 'text'; data: { text: string } }
     | {
           event: 'done';
-          data: { answer: string; tasks: Record<string, string> };
+          data: {
+              answer: string;
+              tasks: Record<string, string>;
+              conversation: number;
+          };
       }
-    | { event: 'error'; data: { message: string } };
+    | { event: 'error'; data: { message: string; conversation?: number } };
 
 /** What to say while each kind of lookup runs. */
 const LOOKUPS: Record<string, string> = {
@@ -118,9 +125,6 @@ async function* events(
         }
     }
 }
-
-/** The most turns sent back with a question; older ones drop off. */
-const MAX_TURNS = 30;
 
 /** Laravel's CSRF token, which it also keeps in a cookie for requests like this. */
 function csrfToken(): string {
@@ -224,11 +228,63 @@ function Answer({ turn }: { turn: Turn }) {
     );
 }
 
+/** A saved chat, as the recent list shows it. */
+type RecentChat = {
+    id: number;
+    title: string;
+    updated_at: string;
+};
+
+type Props = {
+    /** Whether the server has an API key to answer with. */
+    configured: boolean;
+    /** The saved chat being reopened, if any. */
+    conversation: {
+        id: number;
+        title: string;
+        turns: { role: Turn['role']; content: string }[];
+        tasks: Record<string, string>;
+    } | null;
+    recent: RecentChat[];
+};
+
+/** How long ago, as briefly as the recent list needs: now, 5m, 3h, 8d. */
+function age(iso: string): string {
+    const minutes = Math.max(0, (Date.now() - Date.parse(iso)) / 60000);
+
+    if (minutes < 1) {
+        return 'now';
+    }
+
+    if (minutes < 60) {
+        return `${Math.floor(minutes)}m`;
+    }
+
+    if (minutes < 1440) {
+        return `${Math.floor(minutes / 60)}h`;
+    }
+
+    return `${Math.floor(minutes / 1440)}d`;
+}
+
 /** Where people put questions about the workspace's projects and tasks. */
-export default function Ask({ configured }: { configured: boolean }) {
+export default function Ask(props: Props) {
+    // Opening a different saved chat starts the page's state afresh.
+    return <Chat key={props.conversation?.id ?? 'new'} {...props} />;
+}
+
+function Chat({ configured, conversation, recent }: Props) {
     const { name, currentTeam } = usePage().props;
     const [question, setQuestion] = useState('');
-    const [turns, setTurns] = useState<Turn[]>([]);
+    const [turns, setTurns] = useState<Turn[]>(
+        () =>
+            conversation?.turns.map((turn) => ({
+                ...turn,
+                tasks: conversation.tasks,
+            })) ?? [],
+    );
+    // The saved chat being added to. A new chat gets one with its first question.
+    const [chatId, setChatId] = useState(conversation?.id ?? null);
     const [pending, setPending] = useState(false);
     const [error, setError] = useState<string | null>(null);
     // The answer on its way: what has been written so far, and before any
@@ -249,6 +305,21 @@ export default function Ask({ configured }: { configured: boolean }) {
     }, [turns, pending, error, draft, status]);
 
     useEffect(() => () => request.current?.abort(), []);
+
+    // Once a new chat has been saved, the address becomes its own, so a
+    // reload or a shared tab comes back to it.
+    const saved = (id: number) => {
+        if (chatId === id) {
+            return;
+        }
+
+        setChatId(id);
+        router.replace({
+            url: showChat.url({ current_team: currentTeam?.slug, chat: id }),
+            preserveState: true,
+            preserveScroll: true,
+        });
+    };
 
     const send = async (text: string) => {
         const next: Turn[] = [...turns, { role: 'user', content: text }];
@@ -271,11 +342,7 @@ export default function Ask({ configured }: { configured: boolean }) {
                     'X-Requested-With': 'XMLHttpRequest',
                     'X-XSRF-TOKEN': csrfToken(),
                 },
-                body: JSON.stringify({
-                    messages: next
-                        .slice(-MAX_TURNS)
-                        .map(({ role, content }) => ({ role, content })),
-                }),
+                body: JSON.stringify({ question: text, conversation: chatId }),
                 signal: controller.signal,
             });
 
@@ -304,6 +371,7 @@ export default function Ask({ configured }: { configured: boolean }) {
                     setStatus(LOOKUPS[update.data.tool] ?? WORKING);
                 } else if (update.event === 'done') {
                     finished = true;
+                    saved(update.data.conversation);
                     setTurns([
                         ...next,
                         {
@@ -314,6 +382,10 @@ export default function Ask({ configured }: { configured: boolean }) {
                     ]);
                 } else if (update.event === 'error') {
                     finished = true;
+
+                    if (update.data.conversation) {
+                        saved(update.data.conversation);
+                    }
                     setError(update.data.message);
                 }
             }
@@ -368,7 +440,21 @@ export default function Ask({ configured }: { configured: boolean }) {
         setPending(false);
         setError(null);
         setQuestion('');
-        input.current?.focus();
+        setChatId(null);
+        // Back to the opening page, with the recent list brought up to date.
+        router.visit(ask.url(currentTeam?.slug));
+    };
+
+    const remove = (chat: RecentChat) => {
+        if (window.confirm(`Delete “${chat.title}”? This can’t be undone.`)) {
+            router.delete(
+                destroyChat.url({
+                    current_team: currentTeam?.slug,
+                    chat: chat.id,
+                }),
+                { preserveScroll: true },
+            );
+        }
     };
 
     // The same box opens the page and then sits under the conversation.
@@ -546,6 +632,53 @@ export default function Ask({ configured }: { configured: boolean }) {
                         </button>
                     ))}
                 </div>
+
+                {recent.length > 0 && (
+                    <section className="rise-in mt-10">
+                        <h2 className="px-2 text-sm font-medium text-muted-foreground">
+                            Recent chats
+                        </h2>
+                        <ul className="mt-2">
+                            {recent.map((chat) => (
+                                <li
+                                    key={chat.id}
+                                    className="group flex items-center rounded-lg transition-colors focus-within:bg-muted/60 hover:bg-muted/60"
+                                >
+                                    <Link
+                                        href={showChat.url({
+                                            current_team: currentTeam?.slug,
+                                            chat: chat.id,
+                                        })}
+                                        className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2.5 outline-none"
+                                    >
+                                        <MessageSquare
+                                            className="size-4 shrink-0 text-muted-foreground"
+                                            strokeWidth={1.75}
+                                        />
+                                        <span className="truncate">
+                                            {chat.title}
+                                        </span>
+                                    </Link>
+                                    <button
+                                        type="button"
+                                        onClick={() => remove(chat)}
+                                        aria-label={`Delete “${chat.title}”`}
+                                        className="rounded-md p-1.5 text-muted-foreground opacity-0 transition group-focus-within:opacity-100 group-hover:opacity-100 hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [@media(hover:none)]:opacity-100"
+                                    >
+                                        <Trash2 className="size-4" />
+                                    </button>
+                                    <time
+                                        dateTime={chat.updated_at}
+                                        className="w-10 shrink-0 pr-2 text-right text-sm text-muted-foreground tabular-nums"
+                                        suppressHydrationWarning
+                                    >
+                                        {age(chat.updated_at)}
+                                    </time>
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                )}
             </div>
         </>
     );
