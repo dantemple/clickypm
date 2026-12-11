@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AskController;
 use App\Http\Controllers\AvatarController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\GitHubWebhookController;
@@ -36,6 +37,8 @@ Route::prefix('{current_team}')
         Route::get('dashboard', DashboardController::class)->name('dashboard');
         Route::get('search', SearchController::class)->middleware('throttle:60,1')->name('search');
         Route::get('timeline', TimelineController::class)->name('timeline');
+        Route::get('ask', [AskController::class, 'show'])->name('ask');
+        Route::post('ask', [AskController::class, 'answer'])->middleware('throttle:20,1')->name('ask.answer');
 
         // Under "inbox" rather than "notifications" so the path can't shadow settings/notifications.
         Route::get('inbox', [NotificationController::class, 'index'])->name('notifications.index');

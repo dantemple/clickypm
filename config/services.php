@@ -35,6 +35,17 @@ return [
         'webhook_secret' => env('GITHUB_WEBHOOK_SECRET'),
     ],
 
+    // Claude answers the questions on the Ask page. Without a key the page
+    // says answers aren't set up.
+    'anthropic' => [
+        'key' => env('ANTHROPIC_API_KEY'),
+        'model' => env('ANTHROPIC_MODEL', 'claude-opus-5-5'),
+        // How hard the model works on each answer: low, medium or high.
+        'effort' => env('ANTHROPIC_EFFORT', 'medium'),
+        // Questions each workspace may ask per day.
+        'daily_questions' => env('ASK_DAILY_QUESTIONS', 200),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

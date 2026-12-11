@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { ChartGantt, LayoutGrid, Trash2 } from 'lucide-react';
+import { ChartGantt, LayoutGrid, Sparkles, Trash2 } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
 import { SearchButton } from '@/components/command-palette';
 import { NavMain } from '@/components/nav-main';
@@ -16,7 +16,7 @@ import {
     SidebarMenuButton,
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
-import { dashboard, timeline } from '@/routes';
+import { ask, dashboard, timeline } from '@/routes';
 import { index as trashIndex } from '@/routes/trash';
 import type { NavItem } from '@/types';
 
@@ -33,6 +33,17 @@ export function AppSidebar() {
             href: dashboardUrl,
             icon: LayoutGrid,
         },
+        // The Ask module. Answers draw on everything a member can see, so
+        // clients don't get it.
+        ...(currentTeam?.features?.assistant && currentTeam.role !== 'client'
+            ? [
+                  {
+                      title: 'Ask',
+                      href: ask(currentTeam.slug),
+                      icon: Sparkles,
+                  },
+              ]
+            : []),
         // The workspace timeline is part of the Gantt module.
         ...(currentTeam?.features?.gantt
             ? [
