@@ -225,6 +225,18 @@ class ProjectViewController extends Controller
             'settings.sort.direction' => ['required_with:settings.sort', Rule::in(['asc', 'desc'])],
             'settings.columns' => ['sometimes', 'array'],
             'settings.columns.*' => [Rule::in($columns)],
+            // Filters are saved whole. In the id lists, 0 stands for "none":
+            // unassigned tasks, or tasks without a priority. Ids aren't checked
+            // against the project, as people and tags come and go; a filter
+            // on something that no longer exists is ignored when shown.
+            'settings.filters' => ['sometimes', 'array:assignees,priorities,tags,due'],
+            'settings.filters.assignees' => ['sometimes', 'array', 'max:200'],
+            'settings.filters.assignees.*' => ['integer', 'min:0', 'distinct'],
+            'settings.filters.priorities' => ['sometimes', 'array', 'max:10'],
+            'settings.filters.priorities.*' => ['integer', 'distinct', Rule::in([0, ...array_column(TaskPriority::cases(), 'value')])],
+            'settings.filters.tags' => ['sometimes', 'array', 'max:200'],
+            'settings.filters.tags.*' => ['integer', 'min:1', 'distinct'],
+            'settings.filters.due' => ['sometimes', 'nullable', Rule::in(['overdue', 'today', 'week', 'none'])],
         ]);
 
         if (isset($validated['name'])) {

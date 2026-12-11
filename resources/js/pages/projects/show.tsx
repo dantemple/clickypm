@@ -68,12 +68,14 @@ import { Input } from '@/components/ui/input';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Label } from '@/components/ui/label';
 import { BoardView } from '@/components/views/board-view';
+import { FilterMenu } from '@/components/views/filter-menu';
 import { ListView } from '@/components/views/list-view';
 import {
     TableView,
     columnLabel,
     tableColumns,
 } from '@/components/views/table-view';
+import { cleanFilters, countFilters, matchesFilters } from '@/lib/filters';
 import { createTask, formatFileSize, matchesSearch } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
 import { useProjectLiveUpdates } from '@/lib/live-updates';
@@ -242,9 +244,12 @@ export default function ProjectShow({
     const doneStatusIds = new Set(
         statuses.filter((status) => status.is_done).map((status) => status.id),
     );
+    const filters = cleanFilters(settings.filters, members, tags);
+    const filterCount = countFilters(filters);
     const visibleTasks = tasks.filter(
         (task) =>
             (settings.show_closed || !doneStatusIds.has(task.status_id)) &&
+            matchesFilters(task, filters) &&
             matchesSearch(task, search, project.key),
     );
     const openTask =
@@ -277,11 +282,12 @@ export default function ProjectShow({
     }, [openCount, closedCount, project.name]);
 
     // The views' own "add task" rows are enough once a project has tasks;
-    // before that, or when a search finds nothing, say so plainly.
+    // before that, or when a search or filter finds nothing, say so plainly.
     const noTasksYet = tasks.length === 0 && view.type !== 'gantt';
+    const searching = search.trim() !== '';
     const nothingFound =
         !noTasksYet &&
-        search.trim() !== '' &&
+        (searching || filterCount > 0) &&
         visibleTasks.length === 0 &&
         view.type !== 'gantt';
 
@@ -562,6 +568,11 @@ export default function ProjectShow({
                         </Button>
                     )}
 
+                    <FilterMenu
+                        filters={filters}
+                        onChange={(next) => changeSettings({ filters: next })}
+                    />
+
                     <Button
                         variant={settings.show_closed ? 'secondary' : 'outline'}
                         size="sm"
@@ -611,19 +622,41 @@ export default function ProjectShow({
                         <EmptyState
                             icon={SearchX}
                             className="m-4"
-                            title={`No tasks match “${search.trim()}”`}
+                            title={
+                                searching
+                                    ? `No tasks match “${search.trim()}”`
+                                    : 'No tasks match these filters'
+                            }
                             description={
-                                settings.show_closed
-                                    ? 'Try a different word or a task key.'
-                                    : 'Closed tasks are hidden, so it may be among those.'
+                                !settings.show_closed
+                                    ? 'Closed tasks are hidden, so it may be among those.'
+                                    : searching && filterCount > 0
+                                      ? 'The filters on this view are narrowing the search too.'
+                                      : searching
+                                        ? 'Try a different word or a task key.'
+                                        : 'Loosen or clear the filters to see more.'
                             }
                         >
-                            <Button
-                                variant="outline"
-                                onClick={() => setSearch('')}
-                            >
-                                Clear search
-                            </Button>
+                            <div className="flex flex-wrap justify-center gap-2">
+                                {searching && (
+                                    <Button
+                                        variant="outline"
+                                        onClick={() => setSearch('')}
+                                    >
+                                        Clear search
+                                    </Button>
+                                )}
+                                {filterCount > 0 && (
+                                    <Button
+                                        variant="outline"
+                                        onClick={() =>
+                                            changeSettings({ filters: {} })
+                                        }
+                                    >
+                                        Clear filters
+                                    </Button>
+                                )}
+                            </div>
                         </EmptyState>
                     )}
                     {view.type === 'list' && !noTasksYet && !nothingFound && (
