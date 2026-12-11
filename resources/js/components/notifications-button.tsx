@@ -1,5 +1,5 @@
 import { router, usePage } from '@inertiajs/react';
-import { Bell, CheckCheck } from 'lucide-react';
+import { Bell, BellRing, CheckCheck } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import {
     DropdownMenu,
@@ -12,7 +12,8 @@ import {
     SidebarMenuButton,
     useSidebar,
 } from '@/components/ui/sidebar';
-import { Spinner } from '@/components/ui/spinner';
+import { EmptyState } from '@/components/empty-state';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useNotificationLiveUpdates } from '@/lib/live-updates';
 import { cn } from '@/lib/utils';
@@ -172,15 +173,29 @@ export function NotificationsButton() {
                 </div>
                 <div className="max-h-96 overflow-y-auto p-1">
                     {notifications === null && (
-                        <div className="flex justify-center py-6">
-                            <Spinner />
+                        <div role="status" aria-label="Loading notifications">
+                            {[0, 1, 2].map((row) => (
+                                <div
+                                    key={row}
+                                    className="flex items-start gap-2.5 px-2.5 py-2"
+                                >
+                                    <Skeleton className="mt-1.5 size-2.5 rounded-sm" />
+                                    <div className="flex-1 space-y-1.5">
+                                        <Skeleton className="h-3.5 w-4/5" />
+                                        <Skeleton className="h-3 w-3/5" />
+                                        <Skeleton className="h-3 w-1/4" />
+                                    </div>
+                                </div>
+                            ))}
                         </div>
                     )}
                     {notifications?.length === 0 && (
-                        <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-                            Nothing yet. Assignments, comments and mentions show
-                            up here.
-                        </p>
+                        <EmptyState
+                            compact
+                            icon={BellRing}
+                            title="You’re all caught up"
+                            description="Assignments, comments and mentions show up here."
+                        />
                     )}
                     {notifications?.map((notification) => (
                         <DropdownMenuItem

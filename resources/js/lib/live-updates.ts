@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 import { useEcho, useEchoNotification } from '@laravel/echo-react';
+import { flashTasks } from '@/lib/task-effects';
 
 /** Props the sidebar and dashboard show for the current workspace. */
 const WORKSPACE_PROPS = [
@@ -92,6 +93,9 @@ export function useProjectLiveUpdates(
                 (taskIds.length === 0 || taskIds.includes(openTaskId));
 
             reloadSoon(touchesOpenTask ? [...props, ...TASK_PROPS] : props);
+
+            // Point out what changed, so it doesn't just silently differ.
+            flashTasks(taskIds);
         },
         [openTaskId],
     );

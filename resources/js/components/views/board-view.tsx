@@ -21,6 +21,7 @@ import {
 import { TagBadge } from '@/components/tasks/tag-badge';
 import { TaskBadges } from '@/components/tasks/task-badges';
 import { statusDropId, useTaskDrag } from '@/hooks/use-task-drag';
+import { useLiveFlash, useTitleClasses } from '@/lib/task-effects';
 import { formatDue, isOverdue } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
 import type { Status, Task, ViewSettings } from '@/types';
@@ -55,6 +56,12 @@ export function BoardView({
                             .map((id) => tasksById.get(id))
                             .filter((task): task is Task => !!task)}
                         canEdit={canEdit}
+                        // The dragged card joins a column's list as soon as
+                        // it's over it, so that list says where it would land.
+                        isTarget={
+                            !!activeTask &&
+                            (columns[status.id] ?? []).includes(activeTask.id)
+                        }
                     />
                 ))}
             </div>
@@ -63,7 +70,7 @@ export function BoardView({
                 {activeTask && (
                     <TaskCard
                         task={activeTask}
-                        className="rotate-2 shadow-lg ring-1 ring-primary/30"
+                        className="scale-[1.03] rotate-2 cursor-grabbing shadow-xl ring-1 ring-primary/30 motion-reduce:scale-100 motion-reduce:rotate-0"
                     />
                 )}
             </DragOverlay>
@@ -75,20 +82,23 @@ function BoardColumn({
     status,
     tasks,
     canEdit,
+    isTarget,
 }: {
     status: Status;
     tasks: Task[];
     canEdit: boolean;
+    /** A card is being dragged and would land in this column. */
+    isTarget: boolean;
 }) {
-    const { setNodeRef, isOver } = useDroppable({
+    const { setNodeRef } = useDroppable({
         id: statusDropId(status.id),
     });
 
     return (
         <section
             className={cn(
-                'flex w-72 shrink-0 flex-col rounded-lg bg-muted/50 transition-colors',
-                isOver && 'bg-muted',
+                'flex w-72 shrink-0 flex-col rounded-lg bg-muted/50 ring-2 ring-transparent transition-[background-color,box-shadow] duration-200',
+                isTarget && 'bg-muted ring-primary/25',
             )}
         >
             <header className="flex items-center gap-2 px-3 pt-3 pb-2">
@@ -142,11 +152,17 @@ function SortableCard({ task, disabled }: { task: Task; disabled: boolean }) {
                 transform: CSS.Translate.toString(transform),
                 transition,
             }}
-            className={cn(isDragging && 'opacity-40')}
+            // The gap a dragged card leaves behind is drawn as a dashed
+            // slot, showing where it will drop.
+            className={cn(
+                'rounded-md',
+                isDragging &&
+                    'bg-primary/5 outline-2 -outline-offset-2 outline-primary/30 outline-dashed',
+            )}
             {...attributes}
             {...listeners}
         >
-            <TaskCard task={task} />
+            <TaskCard task={task} className={cn(isDragging && 'invisible')} />
         </div>
     );
 }
@@ -155,24 +171,22 @@ function TaskCard({ task, className }: { task: Task; className?: string }) {
     const { members, openTask, canEdit } = useProject();
     const assignee = members.find((member) => member.id === task.assignee_id);
     const overdue = isOverdue(task);
+    const titleClasses = useTitleClasses(task);
+    const flash = useLiveFlash(task.id);
 
     return (
         <article
             role="button"
             tabIndex={-1}
             className={cn(
-                'flex flex-col gap-2 rounded-md border bg-background p-3 text-sm shadow-xs hover:border-foreground/20',
+                'flex flex-col gap-2 rounded-md border bg-background p-3 text-sm shadow-xs transition-shadow hover:border-foreground/20 hover:shadow-sm',
                 canEdit && 'cursor-grab active:cursor-grabbing',
+                flash && 'live-flash',
                 className,
             )}
             onClick={() => openTask(task)}
         >
-            <p
-                className={cn(
-                    'line-clamp-3 font-medium',
-                    task.completed_at && 'text-muted-foreground line-through',
-                )}
-            >
+            <p className={cn('line-clamp-3 font-medium', titleClasses)}>
                 {task.title}
             </p>
 

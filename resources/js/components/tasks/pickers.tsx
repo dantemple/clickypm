@@ -19,6 +19,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useInitials } from '@/hooks/use-initials';
+import { celebrateCompletion, useJustCompleted } from '@/lib/task-effects';
 import { PRIORITY_COLORS, formatDue, isOverdue, updateTask } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
 import type { Member, Priority, Status, Task } from '@/types';
@@ -105,14 +106,24 @@ export function StatusPicker({
 export function StatusToggle({ task }: { task: Task }) {
     const { statuses, canEdit } = useProject();
     const current = statuses.find((status) => status.id === task.status_id);
-    const done = !!current?.is_done;
+    const target = statuses.find(
+        (status) => status.is_done !== !!current?.is_done,
+    );
+    // Show the tick the moment it's clicked rather than once the save lands.
+    const justCompleted = useJustCompleted(task.id);
+    const done = !!current?.is_done || justCompleted;
+    const shown = justCompleted && !current?.is_done ? target : current;
 
     const toggle = () => {
-        const target = statuses.find((status) => status.is_done !== done);
-
-        if (target) {
-            updateTask(task, { status_id: target.id });
+        if (!target) {
+            return;
         }
+
+        if (target.is_done) {
+            celebrateCompletion(task.id);
+        }
+
+        updateTask(task, { status_id: target.id });
     };
 
     const Icon = done ? CircleCheck : Circle;
@@ -138,8 +149,8 @@ export function StatusToggle({ task }: { task: Task }) {
             }}
         >
             <Icon
-                className="size-4"
-                style={{ color: current?.color }}
+                className={cn('size-4', justCompleted && 'task-check-pop')}
+                style={{ color: shown?.color }}
                 strokeWidth={done ? 2.5 : 2}
             />
         </button>

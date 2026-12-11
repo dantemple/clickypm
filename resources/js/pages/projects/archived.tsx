@@ -1,3 +1,4 @@
+import { EmptyState } from '@/components/empty-state';
 import { Head, Link, router } from '@inertiajs/react';
 import { Archive, ArchiveRestore } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -38,10 +39,11 @@ export default function ArchivedProjects({
                 </div>
 
                 {projects.length === 0 ? (
-                    <div className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground">
-                        <Archive className="mx-auto mb-2 size-6" />
-                        No archived projects.
-                    </div>
+                    <EmptyState
+                        icon={Archive}
+                        title="No archived projects"
+                        description="Archive a finished project from its options menu and it will wait here."
+                    />
                 ) : (
                     <ul className="divide-y overflow-hidden rounded-xl border">
                         {projects.map((project) => (

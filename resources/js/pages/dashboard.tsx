@@ -1,8 +1,10 @@
 import { Head, Link, usePage } from '@inertiajs/react';
-import { FolderPlus } from 'lucide-react';
+import { CalendarCheck, FolderPlus, PartyPopper } from 'lucide-react';
 import { useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
+import { EmptyState } from '@/components/empty-state';
 import PendingInvitationsModal from '@/components/pending-invitations-modal';
+import { ProgressRing } from '@/components/progress-ring';
 import CreateProjectModal from '@/components/projects/create-project-modal';
 import { PriorityFlag, StatusBadge } from '@/components/tasks/pickers';
 import { Button } from '@/components/ui/button';
@@ -59,9 +61,23 @@ export default function Dashboard({
                     </div>
 
                     {projectStats.length === 0 ? (
-                        <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
-                            No projects yet. Create one to start adding tasks.
-                        </div>
+                        <EmptyState
+                            icon={FolderPlus}
+                            title="No projects yet"
+                            description={
+                                currentTeam?.role === 'client'
+                                    ? 'Projects shared with you will show up here.'
+                                    : 'Projects hold your tasks. Create one to get started.'
+                            }
+                        >
+                            {currentTeam?.role !== 'client' && (
+                                <CreateProjectModal>
+                                    <Button>
+                                        <FolderPlus /> Create your first project
+                                    </Button>
+                                </CreateProjectModal>
+                            )}
+                        </EmptyState>
                     ) : (
                         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                             {projectStats.map((project) => (
@@ -109,11 +125,19 @@ function AssignedToMe({ tasks }: { tasks: DashboardTask[] }) {
             </div>
 
             {visible.length === 0 ? (
-                <div className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">
-                    {filter === 'today'
-                        ? 'Nothing assigned to you is due today.'
-                        : 'Nothing open is assigned to you.'}
-                </div>
+                filter === 'today' ? (
+                    <EmptyState
+                        icon={CalendarCheck}
+                        title="Nothing due today"
+                        description="None of your tasks are due today."
+                    />
+                ) : (
+                    <EmptyState
+                        icon={PartyPopper}
+                        title="You’re all caught up"
+                        description="Nothing open is assigned to you. Enjoy the quiet."
+                    />
+                )
             ) : (
                 <div className="space-y-2">
                     <div className="hidden grid-cols-[6rem_1fr_12rem_8rem] gap-4 px-4 text-xs font-medium tracking-wider text-muted-foreground uppercase md:grid">
@@ -243,37 +267,38 @@ function ProjectCard({ project }: { project: ProjectStats }) {
                         </p>
                     </div>
                 ) : (
-                    <>
-                        <p className="text-5xl font-bold tracking-tight">
-                            {percent}
-                            <span className="ml-0.5 text-2xl font-semibold opacity-60">
-                                %
+                    <div className="flex items-center gap-4">
+                        <ProgressRing
+                            percent={percent}
+                            color={project.color}
+                            label={`${project.doneTasksCount} of ${project.tasksCount} tasks done`}
+                        >
+                            <span className="text-2xl font-bold tracking-tight">
+                                {percent}
+                                <span className="text-sm font-semibold opacity-60">
+                                    %
+                                </span>
                             </span>
-                        </p>
-                        <p className="mt-1 flex flex-wrap items-center gap-2 text-sm opacity-80">
-                            {project.doneTasksCount} of {project.tasksCount}{' '}
-                            done
+                        </ProgressRing>
+                        <div className="min-w-0 space-y-1.5 text-sm">
+                            <p className="font-medium">
+                                {project.doneTasksCount} of {project.tasksCount}{' '}
+                                done
+                            </p>
+                            {percent === 100 && (
+                                <p className="opacity-80">All finished</p>
+                            )}
                             {project.requestsCount > 0 && (
-                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                                <span className="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
                                     {project.requestsCount}{' '}
                                     {project.requestsCount === 1
                                         ? 'request'
                                         : 'requests'}
                                 </span>
                             )}
-                        </p>
-                    </>
+                        </div>
+                    </div>
                 )}
-            </div>
-
-            <div className="h-1.5 overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--project)_20%,transparent)]">
-                <div
-                    className="h-full rounded-full"
-                    style={{
-                        width: `${percent}%`,
-                        backgroundColor: project.color,
-                    }}
-                />
             </div>
         </Link>
     );

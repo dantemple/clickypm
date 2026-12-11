@@ -28,6 +28,7 @@ import {
     StatusToggle,
 } from '@/components/tasks/pickers';
 import { statusDropId, useTaskDrag } from '@/hooks/use-task-drag';
+import { useLiveFlash, useTitleClasses } from '@/lib/task-effects';
 import { taskKey } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
 import type { GroupBy, Task, TaskInput, ViewSettings } from '@/types';
@@ -252,6 +253,8 @@ function ListRow({
     className?: string;
 }) {
     const { project, openTask } = useProject();
+    const titleClasses = useTitleClasses(task, { sweep: true });
+    const flash = useLiveFlash(task.id);
 
     return (
         <div
@@ -263,6 +266,7 @@ function ListRow({
                 ROW_GRID,
                 rowPadding(draggable),
                 'group relative cursor-pointer border-b py-1.5 text-sm hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none',
+                flash && 'live-flash',
                 className,
             )}
             onClick={() => openTask(task)}
@@ -278,13 +282,7 @@ function ListRow({
                 <span className="hidden shrink-0 font-mono text-xs text-muted-foreground sm:inline">
                     {taskKey(project.key, task)}
                 </span>
-                <span
-                    className={cn(
-                        'truncate',
-                        task.completed_at &&
-                            'text-muted-foreground line-through',
-                    )}
-                >
+                <span className={cn('truncate', titleClasses)}>
                     {task.title}
                 </span>
                 <TagList tags={task.tags} className="hidden md:flex" />

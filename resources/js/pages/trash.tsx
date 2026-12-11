@@ -1,3 +1,4 @@
+import { EmptyState } from '@/components/empty-state';
 import { Head, router } from '@inertiajs/react';
 import { Inbox, RotateCcw, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -70,10 +71,11 @@ export default function Trash({
                 </div>
 
                 {empty && (
-                    <div className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground">
-                        <Trash2 className="mx-auto mb-2 size-6" />
-                        The trash is empty.
-                    </div>
+                    <EmptyState
+                        icon={Trash2}
+                        title="The trash is empty"
+                        description="Anything you delete can be restored from here."
+                    />
                 )}
 
                 {projects.length > 0 && (
