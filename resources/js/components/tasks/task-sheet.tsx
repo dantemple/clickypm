@@ -34,6 +34,7 @@ import { TaskSubtasks } from '@/components/tasks/task-subtasks';
 import { CommentForm, TaskTimeline } from '@/components/tasks/task-timeline';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -84,6 +85,7 @@ export function TaskSheet({
     tasks = [],
     dependencies = [],
     details,
+    loading = false,
     onClose,
 }: {
     task: Task | null;
@@ -91,6 +93,8 @@ export function TaskSheet({
     tasks?: Task[];
     dependencies?: TaskDependency[];
     details: TaskDetailsData;
+    /** The open task's comments and history are still on their way. */
+    loading?: boolean;
     onClose: () => void;
 }) {
     return (
@@ -103,6 +107,7 @@ export function TaskSheet({
                         tasks={tasks}
                         dependencies={dependencies}
                         details={details}
+                        loading={loading}
                         onClose={onClose}
                     />
                 )}
@@ -121,12 +126,14 @@ function TaskDetails({
     tasks,
     dependencies,
     details,
+    loading,
     onClose,
 }: {
     task: Task;
     tasks: Task[];
     dependencies: TaskDependency[];
     details: TaskDetailsData;
+    loading: boolean;
     onClose: () => void;
 }) {
     const { project, canEdit, customFields } = useProject();
@@ -458,11 +465,15 @@ function TaskDetails({
                     {upload.input}
                 </div>
 
-                <TaskTimeline
-                    task={task}
-                    comments={details.comments}
-                    activity={details.activity}
-                />
+                {loading ? (
+                    <TimelineSkeleton />
+                ) : (
+                    <TaskTimeline
+                        task={task}
+                        comments={details.comments}
+                        activity={details.activity}
+                    />
+                )}
             </div>
 
             <div className="border-t bg-background p-3">
@@ -574,5 +585,26 @@ function ProgressInput({ task }: { task: Task }) {
             />
             <span className="w-10 text-sm tabular-nums">{draft}%</span>
         </span>
+    );
+}
+
+/** Stands in for the comments and history while they load. */
+function TimelineSkeleton() {
+    return (
+        <div
+            role="status"
+            aria-label="Loading comments and activity"
+            className="space-y-5 px-4 py-4"
+        >
+            {['w-3/4', 'w-1/2', 'w-2/3'].map((width) => (
+                <div key={width} className="flex items-start gap-3">
+                    <Skeleton className="size-7 shrink-0 rounded-full" />
+                    <div className="flex-1 space-y-2">
+                        <Skeleton className="h-3.5 w-1/3" />
+                        <Skeleton className={cn('h-3.5', width)} />
+                    </div>
+                </div>
+            ))}
+        </div>
     );
 }

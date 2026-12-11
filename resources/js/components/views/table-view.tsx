@@ -13,6 +13,7 @@ import {
     StatusToggle,
 } from '@/components/tasks/pickers';
 import { fieldColumn, fieldForColumn } from '@/lib/custom-fields';
+import { useLiveFlash, useTitleClasses } from '@/lib/task-effects';
 import { formatDateTime, updateTask } from '@/lib/tasks';
 import { useSyncedDraft } from '@/hooks/use-synced-draft';
 import { cn } from '@/lib/utils';
@@ -155,6 +156,7 @@ export function TableView({
 
 function TableRow({ task, columns }: { task: Task; columns: Column[] }) {
     const { openTask, customFields } = useProject();
+    const flash = useLiveFlash(task.id);
 
     const cell = (column: Column) => {
         const field = fieldForColumn(column, customFields);
@@ -188,7 +190,7 @@ function TableRow({ task, columns }: { task: Task; columns: Column[] }) {
     };
 
     return (
-        <tr className="group hover:bg-muted/40">
+        <tr className={cn('group hover:bg-muted/40', flash && 'live-flash')}>
             <td className="border-r border-b px-3 py-1">
                 <div className="flex items-center gap-2">
                     <StatusToggle task={task} />
@@ -219,6 +221,7 @@ function TableRow({ task, columns }: { task: Task; columns: Column[] }) {
 /** Spreadsheet-style title cell: edit in place, commit on Enter or blur. */
 function TitleInput({ task }: { task: Task }) {
     const { canEdit, openTask } = useProject();
+    const titleClasses = useTitleClasses(task);
     // Follows changes made elsewhere (the task sheet, other people) unless
     // you're typing in it.
     const {
@@ -247,7 +250,7 @@ function TitleInput({ task }: { task: Task }) {
                 type="button"
                 className={cn(
                     'min-w-0 flex-1 truncate px-1 text-left hover:underline',
-                    task.completed_at && 'text-muted-foreground line-through',
+                    titleClasses,
                 )}
                 onClick={() => openTask(task)}
             >
@@ -262,7 +265,7 @@ function TitleInput({ task }: { task: Task }) {
             aria-label="Task name"
             className={cn(
                 'h-7 min-w-0 flex-1 rounded bg-transparent px-1 outline-none focus:bg-background focus:ring-2 focus:ring-ring',
-                task.completed_at && 'text-muted-foreground line-through',
+                titleClasses,
             )}
             onChange={(event) => setTitle(event.target.value)}
             onFocus={focusProps.onFocus}

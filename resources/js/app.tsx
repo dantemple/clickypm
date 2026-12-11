@@ -40,6 +40,21 @@ void createInertiaApp({
                 return AppLayout;
         }
     },
+    defaults: {
+        // Cross-fade when moving to another page or view. Saves, background
+        // refreshes and opening a task swap part of the page in place, and
+        // would flicker if they faded too.
+        visitOptions: (_href, options) => {
+            const navigating =
+                (options.method ?? 'get') === 'get' &&
+                !options.only?.length &&
+                !options.except?.length &&
+                !options.preserveState &&
+                !options.async;
+
+            return navigating ? { viewTransition: true } : {};
+        },
+    },
     strictMode: true,
     withApp(app) {
         return (

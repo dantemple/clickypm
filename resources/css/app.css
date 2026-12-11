@@ -324,3 +324,162 @@
     --sidebar-accent: oklch(0.8 0.098 150 / 16%);
     --sidebar-border: oklch(0.8 0.08 150 / 20%);
 }
+
+/*
+ * Small moments of motion. Each is short, and all of them are switched off
+ * at the bottom for people who ask their system for reduced motion.
+ */
+
+/* The tick pops and draws itself when a task is marked done. */
+@keyframes task-check-pop {
+    0% {
+        transform: scale(0.6);
+    }
+    60% {
+        transform: scale(1.25);
+    }
+    100% {
+        transform: scale(1);
+    }
+}
+
+@keyframes task-check-draw {
+    from {
+        stroke-dashoffset: 9;
+    }
+    to {
+        stroke-dashoffset: 0;
+    }
+}
+
+.task-check-pop {
+    animation: task-check-pop 0.35s ease-out;
+}
+
+.task-check-pop path {
+    stroke-dasharray: 9;
+    animation: task-check-draw 0.3s ease-out 0.1s backwards;
+}
+
+/* A line drawn through a single-line title, left to right. */
+@keyframes task-strike {
+    from {
+        background-size: 0 1px;
+    }
+    to {
+        background-size: 100% 1px;
+    }
+}
+
+.task-strike {
+    background: linear-gradient(currentColor, currentColor) no-repeat 0 55% /
+        100% 1px;
+    animation: task-strike 0.35s ease-out;
+}
+
+/* Where a sweep can't work (wrapped titles, inputs) the line fades in. */
+@keyframes task-strike-fade {
+    from {
+        text-decoration-color: transparent;
+    }
+}
+
+.task-strike-fade {
+    text-decoration-line: line-through;
+    animation: task-strike-fade 0.4s ease-out;
+}
+
+/* A brief tint on a row or card someone else just changed. */
+@keyframes live-flash {
+    from {
+        box-shadow: inset 0 0 0 999px
+            color-mix(in oklab, var(--primary) 16%, transparent);
+    }
+    to {
+        box-shadow: inset 0 0 0 999px transparent;
+    }
+}
+
+.live-flash:not(tr),
+tr.live-flash > td {
+    animation: live-flash 1.8s ease-out;
+}
+
+/* Progress rings fill from empty when they first appear. */
+@keyframes ring-fill {
+    from {
+        stroke-dashoffset: var(--ring-length);
+    }
+}
+
+.ring-fill {
+    animation: ring-fill 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: stroke-dashoffset 0.5s ease-out;
+}
+
+/* Confetti pieces fly out from a point, spin and fall away. */
+@keyframes confetti-burst {
+    0% {
+        opacity: 1;
+        transform: translate(0, 0) rotate(0);
+    }
+    35% {
+        opacity: 1;
+        transform: translate(var(--confetti-x), var(--confetti-y))
+            rotate(calc(var(--confetti-spin) * 0.5));
+    }
+    100% {
+        opacity: 0;
+        transform: translate(
+                calc(var(--confetti-x) * 1.25),
+                calc(var(--confetti-y) + 60vh)
+            )
+            rotate(var(--confetti-spin));
+    }
+}
+
+.confetti-piece {
+    animation: confetti-burst 2.2s cubic-bezier(0.2, 0.7, 0.4, 1) forwards;
+}
+
+/* Empty states ease in rather than snapping onto the page. */
+@keyframes rise-in {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+}
+
+.rise-in {
+    animation: rise-in 0.35s ease-out;
+}
+
+/* Moving between pages and views cross-fades quickly. */
+::view-transition-old(root),
+::view-transition-new(root) {
+    animation-duration: 0.16s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .task-check-pop,
+    .task-check-pop path,
+    .task-strike,
+    .task-strike-fade,
+    .live-flash:not(tr),
+    tr.live-flash > td,
+    .ring-fill,
+    .rise-in {
+        animation: none;
+        transition: none;
+    }
+
+    .confetti-piece {
+        display: none;
+    }
+
+    ::view-transition-group(*),
+    ::view-transition-old(*),
+    ::view-transition-new(*) {
+        animation: none !important;
+    }
+}

@@ -9,15 +9,28 @@ import {
     GitBranch,
     Layers,
     ListChecks,
+    ListPlus,
     MoreHorizontal,
     Plus,
     Printer,
     Search,
+    SearchX,
     Settings,
     SlidersHorizontal,
     Tags,
 } from 'lucide-react';
-import { Suspense, lazy, useEffect, useState } from 'react';
+import {
+    Suspense,
+    lazy,
+    useCallback,
+    useEffect,
+    useRef,
+    useState,
+} from 'react';
+import { toast } from 'sonner';
+import { Confetti } from '@/components/confetti';
+import { EmptyState } from '@/components/empty-state';
+import { GanttSkeleton } from '@/components/gantt/gantt-skeleton';
 import { ProjectContext } from '@/components/projects/project-context';
 import {
     MoveProjectDialog,
@@ -56,7 +69,6 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Label } from '@/components/ui/label';
 import { BoardView } from '@/components/views/board-view';
 import { ListView } from '@/components/views/list-view';
-import { Spinner } from '@/components/ui/spinner';
 import {
     TableView,
     columnLabel,
@@ -121,8 +133,8 @@ type Props = {
 
 function LoadingView() {
     return (
-        <div className="flex justify-center p-8">
-            <Spinner />
+        <div className="h-[calc(100vh-15rem)] min-h-96 p-4">
+            <GanttSkeleton />
         </div>
     );
 }
@@ -241,6 +253,37 @@ export default function ProjectShow({
     const closedCount = tasks.filter((task) =>
         doneStatusIds.has(task.status_id),
     ).length;
+    const openCount = tasks.length - closedCount;
+
+    // Closing the project's last open task earns a small celebration,
+    // whoever on the team closed it.
+    const [celebrating, setCelebrating] = useState(false);
+    const stopCelebrating = useCallback(() => setCelebrating(false), []);
+    const previous = useRef({ openCount, closedCount });
+    useEffect(() => {
+        const before = previous.current;
+        previous.current = { openCount, closedCount };
+
+        if (
+            before.openCount > 0 &&
+            openCount === 0 &&
+            closedCount > before.closedCount
+        ) {
+            setCelebrating(true);
+            toast.success('Every task in this project is done', {
+                description: project.name,
+            });
+        }
+    }, [openCount, closedCount, project.name]);
+
+    // The views' own "add task" rows are enough once a project has tasks;
+    // before that, or when a search finds nothing, say so plainly.
+    const noTasksYet = tasks.length === 0 && view.type !== 'gantt';
+    const nothingFound =
+        !noTasksYet &&
+        search.trim() !== '' &&
+        visibleTasks.length === 0 &&
+        view.type !== 'gantt';
 
     // The open task lives in the URL (?task=) so it can be linked to, and so
     // the server sends that task's comments along with every page refresh.
@@ -545,13 +588,51 @@ export default function ProjectShow({
 
                 <div className="min-h-0 flex-1 overflow-y-auto">
                     <RequestsInbox requests={requests} />
-                    {view.type === 'list' && (
+                    {noTasksYet && (
+                        <EmptyState
+                            icon={ListPlus}
+                            className="m-4"
+                            title="No tasks yet"
+                            description={
+                                canEdit
+                                    ? 'Break the work down into tasks, then assign them and set due dates.'
+                                    : 'Ask the team for something and it will appear here once they accept it.'
+                            }
+                        >
+                            <Button onClick={() => setNewTaskOpen(true)}>
+                                <Plus />{' '}
+                                {canEdit
+                                    ? 'Create your first task'
+                                    : 'Request a task'}
+                            </Button>
+                        </EmptyState>
+                    )}
+                    {nothingFound && (
+                        <EmptyState
+                            icon={SearchX}
+                            className="m-4"
+                            title={`No tasks match “${search.trim()}”`}
+                            description={
+                                settings.show_closed
+                                    ? 'Try a different word or a task key.'
+                                    : 'Closed tasks are hidden, so it may be among those.'
+                            }
+                        >
+                            <Button
+                                variant="outline"
+                                onClick={() => setSearch('')}
+                            >
+                                Clear search
+                            </Button>
+                        </EmptyState>
+                    )}
+                    {view.type === 'list' && !noTasksYet && !nothingFound && (
                         <ListView tasks={visibleTasks} settings={settings} />
                     )}
-                    {view.type === 'board' && (
+                    {view.type === 'board' && !noTasksYet && !nothingFound && (
                         <BoardView tasks={visibleTasks} settings={settings} />
                     )}
-                    {view.type === 'table' && (
+                    {view.type === 'table' && !noTasksYet && !nothingFound && (
                         <TableView
                             tasks={visibleTasks}
                             settings={settings}
@@ -577,6 +658,7 @@ export default function ProjectShow({
                 task={openTask}
                 tasks={[...tasks, ...requests]}
                 dependencies={dependencies}
+                loading={openTaskId !== selectedTaskId}
                 details={
                     openTaskId === selectedTaskId
                         ? {
@@ -596,6 +678,8 @@ export default function ProjectShow({
                 }
                 onClose={() => selectTask(null)}
             />
+
+            {celebrating && <Confetti onDone={stopCelebrating} />}
 
             <NewTaskDialog
                 projectId={project.id}

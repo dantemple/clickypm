@@ -1,6 +1,6 @@
 import { Head, router } from '@inertiajs/react';
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { Spinner } from '@/components/ui/spinner';
+import { GanttSkeleton } from '@/components/gantt/gantt-skeleton';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { addDependency, removeDependency } from '@/lib/tasks';
 import { timeline } from '@/routes';
@@ -108,11 +108,7 @@ export default function Timeline({
 }
 
 function Loading() {
-    return (
-        <div className="flex justify-center p-8">
-            <Spinner />
-        </div>
-    );
+    return <GanttSkeleton />;
 }
 
 Timeline.layout = {
