@@ -11,14 +11,14 @@ use Illuminate\Support\Str;
 
 /**
  * A change the assistant proposed in a chat (a new task, changes to one,
- * or a comment on one), waiting for the person to
+ * a comment on one, or deleting one), waiting for the person to
  * confirm or cancel it. The payload is worked out and stored when it is
  * proposed, so confirming runs exactly what the card showed.
  *
  * @property int $id
  * @property int $ask_conversation_id
  * @property int|null $ask_message_id
- * @property 'create_task'|'update_task'|'add_comment' $type
+ * @property 'create_task'|'update_task'|'add_comment'|'delete_task' $type
  * @property array{project_id?: int, task_id?: int, fields: array<string, mixed>} $payload
  * @property 'pending'|'done'|'dismissed' $status
  * @property int|null $task_id
@@ -31,6 +31,8 @@ class AskAction extends Model
     public const UPDATE_TASK = 'update_task';
 
     public const ADD_COMMENT = 'add_comment';
+
+    public const DELETE_TASK = 'delete_task';
 
     public const PENDING = 'pending';
 
@@ -76,7 +78,8 @@ class AskAction extends Model
     {
         $id = $this->task_id ?? $this->payload['task_id'] ?? null;
 
-        return $id ? Task::with('project')->find($id) : null;
+        // Trashed ones included, so a card can still name a task that was since deleted.
+        return $id ? Task::withTrashed()->with(['project' => fn ($query) => $query->withTrashed()])->find($id) : null;
     }
 
     /**
@@ -91,11 +94,13 @@ class AskAction extends Model
 
         $task = $this->subject();
 
-        if (! $task) {
-            return ($this->type === self::ADD_COMMENT ? 'Comment on' : 'Update').' a task that has gone';
-        }
+        $verb = match ($this->type) {
+            self::ADD_COMMENT => 'Comment on',
+            self::DELETE_TASK => 'Delete',
+            default => 'Update',
+        };
 
-        return ($this->type === self::ADD_COMMENT ? 'Comment on' : 'Update')." {$task->project->key}-{$task->number}: {$task->title}";
+        return $task ? "{$verb} {$task->project->key}-{$task->number}: {$task->title}" : "{$verb} a task that has gone";
     }
 
     /**
@@ -105,6 +110,10 @@ class AskAction extends Model
      */
     public function changes(): array
     {
+        if ($this->type === self::DELETE_TASK) {
+            return [['label' => 'Goes to', 'value' => 'The trash, where it can be restored for '.Task::TRASH_DAYS.' days']];
+        }
+
         $changes = [];
 
         foreach ($this->payload['fields'] as $field => $value) {
@@ -140,8 +149,8 @@ class AskAction extends Model
             'status' => $this->status,
             'heading' => $this->heading(),
             'changes' => $this->changes(),
-            // Where the finished task is, unless it has since been trashed.
-            'task' => $task ? [
+            // Where the finished task is, unless it is in the trash.
+            'task' => $task && ! $task->trashed() ? [
                 'key' => $task->project->key.'-'.$task->number,
                 'url' => $task->url(),
             ] : null,

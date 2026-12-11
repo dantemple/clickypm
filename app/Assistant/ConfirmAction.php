@@ -67,6 +67,11 @@ class ConfirmAction
                 ])->validate();
 
                 $this->postComment->handle($user, $task, $comment['body'], (bool) ($comment['is_internal'] ?? false));
+            } elseif ($action->type === AskAction::DELETE_TASK && $task) {
+                Gate::forUser($user)->authorize('update', $project);
+
+                // The same as the app's own delete: into the trash, restorable.
+                $task->moveToTrash($user);
             } else {
                 Gate::forUser($user)->authorize('update', $project);
 

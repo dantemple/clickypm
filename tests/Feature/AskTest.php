@@ -224,7 +224,7 @@ class AskTest extends TestCase
 
         $first = $this->sentBody(0);
         $this->assertSame('claude-opus-5-5', $first['model']);
-        $this->assertSame(['find_tasks', 'get_task', 'search_text', 'list_projects', 'recent_activity', 'create_task', 'update_task', 'add_comment'], array_column($first['tools'], 'name'));
+        $this->assertSame(['find_tasks', 'get_task', 'search_text', 'list_projects', 'recent_activity', 'create_task', 'update_task', 'add_comment', 'delete_task'], array_column($first['tools'], 'name'));
         $this->assertStringContainsString('Olivia Owner (the person asking)', $first['system']);
         $this->assertStringContainsString('WEB: Website relaunch', $first['system']);
         $this->assertSame([['role' => 'user', 'content' => 'What is overdue?']], $first['messages']);
@@ -681,6 +681,63 @@ class AskTest extends TestCase
             ->assertJsonPath('message', 'The task this was for is no longer there.');
 
         $this->assertSame(0, Comment::count());
+    }
+
+    public function test_a_task_is_only_moved_to_the_trash_once_the_person_confirms()
+    {
+        [$project] = $this->projectAndColleague();
+        $doomed = Task::factory()->for($project)->create(['title' => 'Old idea']);
+        $spared = Task::factory()->for($project)->create(['title' => 'Keep me']);
+
+        $this->claudeReplies([
+            $this->toolCall('delete_task', ['key' => "WEB-{$doomed->number}"]),
+            $this->toolCall('delete_task', ['key' => "WEB-{$spared->number}"], 'toolu_2'),
+            $this->toolCall('delete_task', ['key' => 'WEB-999'], 'toolu_3'),
+            $this->says('Two deletions put forward.'),
+        ]);
+
+        $done = last($this->streamed($this->ask('Delete the old idea and the other one')))[1];
+        [$first, $second] = $done['actions'];
+
+        $this->assertSame("Delete WEB-{$doomed->number}: Old idea", $first['heading']);
+        $this->assertSame([['label' => 'Goes to', 'value' => 'The trash, where it can be restored for 30 days']], $first['changes']);
+        $this->assertTrue($this->sentBody(3)['messages'][6]['content'][0]['is_error']);
+        $this->assertSame(2, Task::count());
+
+        $this->actingAs($this->user)
+            ->postJson(route('ask.actions.confirm', [$this->team, $first['id']]))
+            ->assertOk()
+            ->assertJsonPath('status', 'done')
+            // The card still names the task, but there is nothing left to link to.
+            ->assertJsonPath('heading', "Delete WEB-{$doomed->number}: Old idea")
+            ->assertJsonPath('task', null);
+
+        $this->actingAs($this->user)->postJson(route('ask.actions.dismiss', [$this->team, $second['id']]))->assertOk();
+        $this->actingAs($this->user)->postJson(route('ask.actions.confirm', [$this->team, $second['id']]))->assertStatus(422);
+
+        // In the trash under the person who confirmed, and restorable; the other is untouched.
+        $this->assertSame(['Keep me'], Task::pluck('title')->all());
+        $trashed = Task::onlyTrashed()->sole();
+        $this->assertTrue($trashed->is($doomed));
+        $this->assertSame($this->user->id, $trashed->deleted_by);
+        $trashed->restore();
+        $this->assertSame(2, Task::count());
+    }
+
+    public function test_a_client_cannot_have_a_deletion_carried_out()
+    {
+        [$project] = $this->projectAndColleague();
+        $task = Task::factory()->for($project)->create();
+
+        $this->claudeReplies([$this->toolCall('delete_task', ['key' => "WEB-{$task->number}"]), $this->says('Proposed.')]);
+        $action = last($this->streamed($this->ask('Delete it')))[1]['actions'][0]['id'];
+
+        // Demoted to a client before confirming: Ask itself is now closed to them.
+        $this->team->members()->updateExistingPivot($this->user->id, ['role' => TeamRole::Client->value]);
+        User::flushMembershipCache();
+
+        $this->actingAs($this->user)->postJson(route('ask.actions.confirm', [$this->team, $action]))->assertNotFound();
+        $this->assertSame(1, Task::count());
     }
 
     public function test_proposals_are_dropped_when_the_answer_fails()

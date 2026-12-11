@@ -19,7 +19,7 @@ abstract class ProposalTool extends Tool
     /**
      * The kind of change, as stored on the proposal.
      *
-     * @return 'create_task'|'update_task'|'add_comment'
+     * @return 'create_task'|'update_task'|'add_comment'|'delete_task'
      */
     abstract public function type(): string;
 
