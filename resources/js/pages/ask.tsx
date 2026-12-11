@@ -1,10 +1,15 @@
-import { Head, Link, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     ArrowUp,
     CalendarClock,
+    Check,
     CircleCheck,
+    MessageSquare,
+    Pencil,
+    Plus,
     Search,
     SquarePen,
+    Trash2,
     TriangleAlert,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -16,6 +21,11 @@ import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { ask } from '@/routes';
 import { answer as answerRoute } from '@/routes/ask';
+import {
+    confirm as confirmAction,
+    dismiss as dismissAction,
+} from '@/routes/ask/actions';
+import { destroy as destroyChat, show as showChat } from '@/routes/ask/chats';
 
 type Suggestion = {
     icon: LucideIcon;
@@ -53,15 +63,102 @@ type Turn = {
     content: string;
     /** Where each task key in an answer leads, e.g. { 'WEB-42': '/acme/…' }. */
     tasks?: Record<string, string>;
+    /** Changes the answer proposed, each waiting on a yes or no. */
+    actions?: Action[];
 };
 
-type AnswerResponse = {
-    answer: string;
-    tasks: Record<string, string>;
+/** A change the assistant has proposed to a task or to one of its comments. */
+type Action = {
+    id: number;
+    type:
+        | 'create_task'
+        | 'update_task'
+        | 'delete_task'
+        | 'add_comment'
+        | 'edit_comment'
+        | 'remove_comment';
+    status: 'pending' | 'done' | 'dismissed';
+    /** Such as "Create a task in Website relaunch". */
+    heading: string;
+    changes: { label: string; value: string }[];
+    /** The task it made or changed, once confirmed. */
+    task: { key: string; url: string } | null;
 };
 
-/** The most turns sent back with a question; older ones drop off. */
-const MAX_TURNS = 30;
+/** What the server sends while it works on an answer, as server-sent events. */
+type AnswerEvent =
+    | { event: 'lookup'; data: { tool: string } }
+    | { event: 'text'; data: { text: string } }
+    | {
+          event: 'done';
+          data: {
+              answer: string;
+              tasks: Record<string, string>;
+              actions: Action[];
+              conversation: number;
+          };
+      }
+    | { event: 'error'; data: { message: string; conversation?: number } };
+
+/** What to say while each kind of lookup runs. */
+const LOOKUPS: Record<string, string> = {
+    find_tasks: 'Looking up tasks…',
+    get_task: 'Reading a task…',
+    search_text: 'Searching the workspace…',
+    list_projects: 'Checking your projects…',
+    recent_activity: 'Checking recent activity…',
+    create_task: 'Drafting a task…',
+    update_task: 'Drafting the changes…',
+    add_comment: 'Drafting a comment…',
+    delete_task: 'Finding the task to delete…',
+    edit_comment: 'Rewording the comment…',
+    remove_comment: 'Finding the comment to remove…',
+};
+
+const WORKING = 'Looking through your workspace…';
+const FAILED = 'The answer didn’t come through. Try again in a moment.';
+
+/** Reads a server-sent event stream, one parsed event at a time. */
+async function* events(
+    body: ReadableStream<Uint8Array>,
+): AsyncGenerator<AnswerEvent> {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    for (;;) {
+        const { value, done } = await reader.read();
+
+        if (done) {
+            return;
+        }
+
+        buffer += decoder.decode(value, { stream: true });
+
+        // Events are separated by a blank line.
+        for (
+            let gap = buffer.indexOf('\n\n');
+            gap !== -1;
+            gap = buffer.indexOf('\n\n')
+        ) {
+            const lines = buffer.slice(0, gap).split('\n');
+            buffer = buffer.slice(gap + 2);
+
+            const event = lines
+                .find((line) => line.startsWith('event:'))
+                ?.slice(6)
+                .trim();
+            const data = lines
+                .filter((line) => line.startsWith('data:'))
+                .map((line) => line.slice(5).trimStart())
+                .join('\n');
+
+            if (event && data) {
+                yield { event, data: JSON.parse(data) } as AnswerEvent;
+            }
+        }
+    }
+}
 
 /** Laravel's CSRF token, which it also keeps in a cookie for requests like this. */
 function csrfToken(): string {
@@ -165,13 +262,237 @@ function Answer({ turn }: { turn: Turn }) {
     );
 }
 
+/** The icon and wording for each kind of proposed change. */
+const ACTION_WORDING: Record<
+    Action['type'],
+    { icon: LucideIcon; confirm: string; done: string; destructive?: boolean }
+> = {
+    create_task: { icon: Plus, confirm: 'Create task', done: 'Created' },
+    update_task: { icon: Pencil, confirm: 'Update task', done: 'Updated' },
+    add_comment: {
+        icon: MessageSquare,
+        confirm: 'Post comment',
+        done: 'Commented on',
+    },
+    edit_comment: { icon: Pencil, confirm: 'Save comment', done: 'Edited on' },
+    remove_comment: {
+        icon: Trash2,
+        confirm: 'Remove comment',
+        done: 'Removed from',
+        destructive: true,
+    },
+    delete_task: {
+        icon: Trash2,
+        confirm: 'Move to trash',
+        done: 'Moved to the trash',
+        destructive: true,
+    },
+};
+
+/**
+ * A change the assistant has proposed, for the person to confirm or cancel.
+ * Nothing is saved until they confirm, and then exactly what is shown here.
+ */
+function ActionCard({
+    action,
+    teamSlug,
+    onChange,
+}: {
+    action: Action;
+    teamSlug: string | undefined;
+    onChange: (action: Action) => void;
+}) {
+    const [busy, setBusy] = useState(false);
+    const [problem, setProblem] = useState<string | null>(null);
+    const {
+        icon: Icon,
+        confirm,
+        done,
+        destructive,
+    } = ACTION_WORDING[action.type];
+
+    const decide = async (route: typeof confirmAction) => {
+        setBusy(true);
+        setProblem(null);
+
+        try {
+            const response = await fetch(
+                route.url({ current_team: teamSlug, action: action.id }),
+                {
+                    method: 'POST',
+                    headers: {
+                        Accept: 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-XSRF-TOKEN': csrfToken(),
+                    },
+                },
+            );
+
+            const body = (await response.json().catch(() => null)) as
+                | (Action & { message?: string })
+                | null;
+
+            if (response.ok && body) {
+                onChange(body);
+            } else {
+                setProblem(
+                    body?.message ?? 'That didn’t go through. Try again.',
+                );
+            }
+        } catch {
+            setProblem('That didn’t go through. Check your connection.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div
+            className={cn(
+                'rounded-xl border bg-background p-4',
+                action.status === 'dismissed' && 'opacity-60',
+            )}
+        >
+            <p className="flex items-center gap-2 text-sm font-medium">
+                <Icon
+                    className="size-4 shrink-0 text-muted-foreground"
+                    strokeWidth={1.75}
+                />
+                <span className="min-w-0 truncate">{action.heading}</span>
+            </p>
+
+            <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+                {action.changes.map((change) => (
+                    <Fragment key={change.label}>
+                        <dt className="text-muted-foreground">
+                            {change.label}
+                        </dt>
+                        <dd className="min-w-0 break-words whitespace-pre-wrap">
+                            {change.value}
+                        </dd>
+                    </Fragment>
+                ))}
+            </dl>
+
+            <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+                {action.status === 'pending' && (
+                    <>
+                        <Button
+                            size="sm"
+                            variant={destructive ? 'destructive' : 'default'}
+                            disabled={busy}
+                            onClick={() => decide(confirmAction)}
+                        >
+                            {busy && <Spinner />}
+                            {confirm}
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => decide(dismissAction)}
+                        >
+                            Cancel
+                        </Button>
+                    </>
+                )}
+
+                {action.status === 'done' && (
+                    <p className="flex items-center gap-1.5 text-muted-foreground">
+                        <Check className="size-4 text-emerald-600 dark:text-emerald-400" />
+                        {done}
+                        {action.task && (
+                            <Link
+                                href={action.task.url}
+                                className="font-medium text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground"
+                            >
+                                {action.task.key}
+                            </Link>
+                        )}
+                    </p>
+                )}
+
+                {action.status === 'dismissed' && (
+                    <p className="text-muted-foreground">Cancelled</p>
+                )}
+
+                {problem && (
+                    <p role="alert" className="text-destructive">
+                        {problem}
+                    </p>
+                )}
+            </div>
+        </div>
+    );
+}
+
+/** A saved chat, as the recent list shows it. */
+type RecentChat = {
+    id: number;
+    title: string;
+    updated_at: string;
+};
+
+type Props = {
+    /** Whether the server has an API key to answer with. */
+    configured: boolean;
+    /** The saved chat being reopened, if any. */
+    conversation: {
+        id: number;
+        title: string;
+        turns: {
+            role: Turn['role'];
+            content: string;
+            actions: Action[];
+        }[];
+        tasks: Record<string, string>;
+    } | null;
+    recent: RecentChat[];
+};
+
+/** How long ago, as briefly as the recent list needs: now, 5m, 3h, 8d. */
+function age(iso: string): string {
+    const minutes = Math.max(0, (Date.now() - Date.parse(iso)) / 60000);
+
+    if (minutes < 1) {
+        return 'now';
+    }
+
+    if (minutes < 60) {
+        return `${Math.floor(minutes)}m`;
+    }
+
+    if (minutes < 1440) {
+        return `${Math.floor(minutes / 60)}h`;
+    }
+
+    return `${Math.floor(minutes / 1440)}d`;
+}
+
 /** Where people put questions about the workspace's projects and tasks. */
-export default function Ask({ configured }: { configured: boolean }) {
+export default function Ask(props: Props) {
+    // Opening a different saved chat starts the page's state afresh.
+    return <Chat key={props.conversation?.id ?? 'new'} {...props} />;
+}
+
+function Chat({ configured, conversation, recent }: Props) {
     const { name, currentTeam } = usePage().props;
     const [question, setQuestion] = useState('');
-    const [turns, setTurns] = useState<Turn[]>([]);
+    const [turns, setTurns] = useState<Turn[]>(
+        () =>
+            conversation?.turns.map((turn) => ({
+                ...turn,
+                tasks: conversation.tasks,
+            })) ?? [],
+    );
+    // The saved chat being added to. A new chat gets one with its first question.
+    const [chatId, setChatId] = useState(conversation?.id ?? null);
     const [pending, setPending] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // The answer on its way: what has been written so far, and before any
+    // of it arrives, what is being looked up.
+    const [draft, setDraft] = useState('');
+    const [status, setStatus] = useState(WORKING);
     const input = useRef<HTMLTextAreaElement>(null);
     const end = useRef<HTMLDivElement>(null);
     // Lets "New chat" drop an answer that is still on its way.
@@ -183,9 +504,24 @@ export default function Ask({ configured }: { configured: boolean }) {
     // Keep the newest turn, or the "thinking" line, in view.
     useEffect(() => {
         end.current?.scrollIntoView({ block: 'end' });
-    }, [turns, pending, error]);
+    }, [turns, pending, error, draft, status]);
 
     useEffect(() => () => request.current?.abort(), []);
+
+    // Once a new chat has been saved, the address becomes its own, so a
+    // reload or a shared tab comes back to it.
+    const saved = (id: number) => {
+        if (chatId === id) {
+            return;
+        }
+
+        setChatId(id);
+        router.replace({
+            url: showChat.url({ current_team: currentTeam?.slug, chat: id }),
+            preserveState: true,
+            preserveScroll: true,
+        });
+    };
 
     const send = async (text: string) => {
         const next: Turn[] = [...turns, { role: 'user', content: text }];
@@ -195,43 +531,70 @@ export default function Ask({ configured }: { configured: boolean }) {
         setTurns(next);
         setQuestion('');
         setError(null);
+        setDraft('');
+        setStatus(WORKING);
         setPending(true);
 
         try {
             const response = await fetch(answerRoute.url(currentTeam?.slug), {
                 method: 'POST',
                 headers: {
-                    Accept: 'application/json',
+                    Accept: 'text/event-stream, application/json',
                     'Content-Type': 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
                     'X-XSRF-TOKEN': csrfToken(),
                 },
-                body: JSON.stringify({
-                    messages: next
-                        .slice(-MAX_TURNS)
-                        .map(({ role, content }) => ({ role, content })),
-                }),
+                body: JSON.stringify({ question: text, conversation: chatId }),
                 signal: controller.signal,
             });
 
-            const body = (await response.json().catch(() => null)) as
-                | (Partial<AnswerResponse> & { message?: string })
-                | null;
+            // Refusals before any answer starts (limits, validation) are plain JSON.
+            if (!response.ok || !response.body) {
+                const body = (await response.json().catch(() => null)) as {
+                    message?: string;
+                } | null;
 
-            if (response.ok && body?.answer) {
-                setTurns([
-                    ...next,
-                    {
-                        role: 'assistant',
-                        content: body.answer,
-                        tasks: body.tasks ?? {},
-                    },
-                ]);
-            } else {
-                setError(
-                    body?.message ??
-                        'The answer didn’t come through. Try again in a moment.',
-                );
+                setError(body?.message ?? FAILED);
+
+                return;
+            }
+
+            let written = '';
+            let finished = false;
+
+            for await (const update of events(response.body)) {
+                if (update.event === 'text') {
+                    written += update.data.text;
+                    setDraft(written);
+                } else if (update.event === 'lookup') {
+                    // Anything said before a lookup was thinking aloud, not the answer.
+                    written = '';
+                    setDraft('');
+                    setStatus(LOOKUPS[update.data.tool] ?? WORKING);
+                } else if (update.event === 'done') {
+                    finished = true;
+                    saved(update.data.conversation);
+                    setTurns([
+                        ...next,
+                        {
+                            role: 'assistant',
+                            content: update.data.answer,
+                            tasks: update.data.tasks,
+                            actions: update.data.actions,
+                        },
+                    ]);
+                } else if (update.event === 'error') {
+                    finished = true;
+
+                    if (update.data.conversation) {
+                        saved(update.data.conversation);
+                    }
+                    setError(update.data.message);
+                }
+            }
+
+            if (!finished) {
+                setError(FAILED);
             }
         } catch {
             if (!controller.signal.aborted) {
@@ -246,6 +609,17 @@ export default function Ask({ configured }: { configured: boolean }) {
             }
         }
     };
+
+    // A card has been confirmed or cancelled: swap in how it now stands.
+    const updateAction = (changed: Action) =>
+        setTurns((current) =>
+            current.map((turn) => ({
+                ...turn,
+                actions: turn.actions?.map((action) =>
+                    action.id === changed.id ? changed : action,
+                ),
+            })),
+        );
 
     const submit = (event?: FormEvent) => {
         event?.preventDefault();
@@ -276,10 +650,25 @@ export default function Ask({ configured }: { configured: boolean }) {
         request.current?.abort();
         request.current = null;
         setTurns([]);
+        setDraft('');
         setPending(false);
         setError(null);
         setQuestion('');
-        input.current?.focus();
+        setChatId(null);
+        // Back to the opening page, with the recent list brought up to date.
+        router.visit(ask.url(currentTeam?.slug));
+    };
+
+    const remove = (chat: RecentChat) => {
+        if (window.confirm(`Delete “${chat.title}”? This can’t be undone.`)) {
+            router.delete(
+                destroyChat.url({
+                    current_team: currentTeam?.slug,
+                    chat: chat.id,
+                }),
+                { preserveScroll: true },
+            );
+        }
     };
 
     // The same box opens the page and then sits under the conversation.
@@ -350,28 +739,52 @@ export default function Ask({ configured }: { configured: boolean }) {
                                     </p>
                                 </div>
                             ) : (
-                                <div key={index} className="rise-in flex gap-3">
+                                <div key={index} className="flex gap-3">
                                     <AppLogoIcon
                                         className="mt-0.5 size-6 shrink-0"
                                         aria-hidden
                                     />
-                                    <div className="min-w-0 flex-1">
+                                    <div className="min-w-0 flex-1 space-y-3">
                                         <Answer turn={turn} />
+                                        {turn.actions?.map((action) => (
+                                            <ActionCard
+                                                key={action.id}
+                                                action={action}
+                                                teamSlug={currentTeam?.slug}
+                                                onChange={updateAction}
+                                            />
+                                        ))}
                                     </div>
                                 </div>
                             ),
                         )}
 
-                        {pending && (
-                            <div className="flex items-center gap-3 text-sm text-muted-foreground">
-                                <AppLogoIcon
-                                    className="size-6 shrink-0"
-                                    aria-hidden
-                                />
-                                <Spinner aria-label="Working on it" />
-                                Looking through your workspace…
-                            </div>
-                        )}
+                        {pending &&
+                            (draft ? (
+                                <div className="flex gap-3">
+                                    <AppLogoIcon
+                                        className="mt-0.5 size-6 shrink-0"
+                                        aria-hidden
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                        <Answer
+                                            turn={{
+                                                role: 'assistant',
+                                                content: draft,
+                                            }}
+                                        />
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="flex items-center gap-3 text-sm text-muted-foreground">
+                                    <AppLogoIcon
+                                        className="size-6 shrink-0"
+                                        aria-hidden
+                                    />
+                                    <Spinner aria-label="Working on it" />
+                                    {status}
+                                </div>
+                            ))}
 
                         {error && (
                             <p
@@ -441,6 +854,53 @@ export default function Ask({ configured }: { configured: boolean }) {
                         </button>
                     ))}
                 </div>
+
+                {recent.length > 0 && (
+                    <section className="rise-in mt-10">
+                        <h2 className="px-2 text-sm font-medium text-muted-foreground">
+                            Recent chats
+                        </h2>
+                        <ul className="mt-2">
+                            {recent.map((chat) => (
+                                <li
+                                    key={chat.id}
+                                    className="group flex items-center rounded-lg transition-colors focus-within:bg-muted/60 hover:bg-muted/60"
+                                >
+                                    <Link
+                                        href={showChat.url({
+                                            current_team: currentTeam?.slug,
+                                            chat: chat.id,
+                                        })}
+                                        className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2.5 outline-none"
+                                    >
+                                        <MessageSquare
+                                            className="size-4 shrink-0 text-muted-foreground"
+                                            strokeWidth={1.75}
+                                        />
+                                        <span className="truncate">
+                                            {chat.title}
+                                        </span>
+                                    </Link>
+                                    <button
+                                        type="button"
+                                        onClick={() => remove(chat)}
+                                        aria-label={`Delete “${chat.title}”`}
+                                        className="rounded-md p-1.5 text-muted-foreground opacity-0 transition group-focus-within:opacity-100 group-hover:opacity-100 hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [@media(hover:none)]:opacity-100"
+                                    >
+                                        <Trash2 className="size-4" />
+                                    </button>
+                                    <time
+                                        dateTime={chat.updated_at}
+                                        className="w-10 shrink-0 pr-2 text-right text-sm text-muted-foreground tabular-nums"
+                                        suppressHydrationWarning
+                                    >
+                                        {age(chat.updated_at)}
+                                    </time>
+                                </li>
+                            ))}
+                        </ul>
+                    </section>
+                )}
             </div>
         </>
     );

@@ -95,7 +95,10 @@ class GetTask extends Tool
                 ->get()
                 ->reverse()
                 ->map(fn (Comment $comment) => array_filter([
+                    'id' => $comment->id,
                     'by' => $comment->user?->name,
+                    // Only their own comments can be edited or removed.
+                    'yours' => $comment->user_id === $user->id,
                     'on' => $comment->created_at?->toDateString(),
                     'internal_note' => $comment->is_internal,
                     'text' => Str::limit($comment->plainBody(), 1500),

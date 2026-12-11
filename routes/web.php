@@ -39,6 +39,10 @@ Route::prefix('{current_team}')
         Route::get('timeline', TimelineController::class)->name('timeline');
         Route::get('ask', [AskController::class, 'show'])->name('ask');
         Route::post('ask', [AskController::class, 'answer'])->middleware('throttle:20,1')->name('ask.answer');
+        Route::get('ask/{chat}', [AskController::class, 'show'])->whereNumber('chat')->name('ask.chats.show');
+        Route::delete('ask/{chat}', [AskController::class, 'destroy'])->whereNumber('chat')->name('ask.chats.destroy');
+        Route::post('ask/actions/{action}/confirm', [AskController::class, 'confirm'])->whereNumber('action')->middleware('throttle:60,1')->name('ask.actions.confirm');
+        Route::post('ask/actions/{action}/dismiss', [AskController::class, 'dismiss'])->whereNumber('action')->middleware('throttle:60,1')->name('ask.actions.dismiss');
 
         // Under "inbox" rather than "notifications" so the path can't shadow settings/notifications.
         Route::get('inbox', [NotificationController::class, 'index'])->name('notifications.index');

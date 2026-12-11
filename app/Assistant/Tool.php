@@ -7,6 +7,7 @@ use App\Models\Task;
 use App\Models\Team;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
@@ -110,6 +111,68 @@ abstract class Tool
         return Task::query()
             ->whereHas('project', fn (Builder $query) => $query->where('team_id', $team->id)->active()->visibleTo($isClient))
             ->visibleTo($user, $isClient);
+    }
+
+    /**
+     * The projects a key or name refers to: an exact match on either, or
+     * failing that any whose name contains it.
+     *
+     * @return Collection<int, Project>
+     *
+     * @throws ValidationException
+     */
+    protected function matchingProjects(User $user, Team $team, string $project): Collection
+    {
+        $term = mb_strtolower(trim($project));
+        $projects = $this->projects($user, $team)->get();
+
+        $matches = $projects->filter(fn (Project $candidate) => mb_strtolower($candidate->key) === $term || mb_strtolower($candidate->name) === $term);
+
+        if ($matches->isEmpty()) {
+            $matches = $projects->filter(fn (Project $candidate) => str_contains(mb_strtolower($candidate->name), $term));
+        }
+
+        if ($matches->isEmpty()) {
+            throw ValidationException::withMessages([
+                'project' => 'No project matches "'.$project.'". The projects are: '.$projects->map(fn (Project $candidate) => "{$candidate->key} ({$candidate->name})")->join(', ').'.',
+            ]);
+        }
+
+        return $matches->values();
+    }
+
+    /**
+     * The member a name refers to, or null for "nobody".
+     *
+     * @throws ValidationException
+     */
+    protected function assigneeId(User $user, Team $team, string $assignee): ?int
+    {
+        $term = mb_strtolower(trim($assignee));
+
+        if ($term === 'me') {
+            return $user->id;
+        }
+
+        if (in_array($term, ['none', 'nobody', 'unassigned'], true)) {
+            return null;
+        }
+
+        $members = $team->members()->get(['users.id', 'users.name']);
+
+        $matches = $members->filter(fn (User $member) => mb_strtolower($member->name) === $term);
+
+        if ($matches->isEmpty()) {
+            $matches = $members->filter(fn (User $member) => str_contains(mb_strtolower($member->name), $term));
+        }
+
+        if ($matches->count() !== 1) {
+            throw ValidationException::withMessages([
+                'assignee' => ($matches->isEmpty() ? 'Nobody' : 'More than one person')." matches \"{$assignee}\". The members are: ".$members->pluck('name')->join(', ').'.',
+            ]);
+        }
+
+        return $matches->first()->id;
     }
 
     /**
