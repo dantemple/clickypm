@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Projects;
 
+use App\Enums\TeamRole;
 use App\Enums\ViewType;
 use App\Models\Project;
 use App\Models\Task;
@@ -54,6 +55,83 @@ class ViewAndStatusTest extends TestCase
                 'settings' => ['group_by' => 'colour', 'columns' => ['password']],
             ])
             ->assertSessionHasErrors(['settings.group_by', 'settings.columns.0']);
+    }
+
+    public function test_a_view_saves_its_filters()
+    {
+        $user = User::factory()->create();
+        $project = Project::factory()->for($user->currentTeam)->create();
+        $view = $project->views->first();
+
+        $filters = ['assignees' => [$user->id, 0], 'priorities' => [1, 0], 'tags' => [7], 'due' => 'overdue'];
+
+        $this->actingAs($user)
+            ->patch(route('projects.views.update', [$user->currentTeam, $project, $view]), ['settings' => ['filters' => $filters]])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $this->assertSame($filters, $view->refresh()->settings['filters']);
+
+        $this->actingAs($user)
+            ->get(route('projects.views.show', [$user->currentTeam, $project, $view]))
+            ->assertInertia(fn ($page) => $page->where('view.settings.filters.due', 'overdue'));
+    }
+
+    public function test_saving_filters_replaces_the_old_ones_and_keeps_other_settings()
+    {
+        $user = User::factory()->create();
+        $project = Project::factory()->for($user->currentTeam)->create();
+        $view = $project->views->first();
+        $view->update(['settings' => ['show_closed' => true, 'filters' => ['priorities' => [1], 'due' => 'today']]]);
+
+        $this->actingAs($user)
+            ->patch(route('projects.views.update', [$user->currentTeam, $project, $view]), [
+                'settings' => ['filters' => ['assignees' => [$user->id], 'due' => null]],
+            ])
+            ->assertSessionHasNoErrors();
+
+        $settings = $view->refresh()->settings;
+
+        $this->assertSame(['assignees' => [$user->id], 'due' => null], $settings['filters']);
+        $this->assertTrue($settings['show_closed']);
+    }
+
+    public function test_invalid_filters_are_rejected()
+    {
+        $user = User::factory()->create();
+        $project = Project::factory()->for($user->currentTeam)->create();
+
+        $this->actingAs($user)
+            ->patch(route('projects.views.update', [$user->currentTeam, $project, $project->views->first()]), [
+                'settings' => ['filters' => [
+                    'assignees' => ['everyone'],
+                    'priorities' => [9],
+                    'tags' => [0],
+                    'due' => 'someday',
+                    'status' => [1],
+                ]],
+            ])
+            ->assertSessionHasErrors([
+                'settings.filters',
+                'settings.filters.assignees.0',
+                'settings.filters.priorities.0',
+                'settings.filters.tags.0',
+                'settings.filters.due',
+            ]);
+    }
+
+    public function test_clients_cannot_save_filters_to_a_view()
+    {
+        $owner = User::factory()->create();
+        $client = User::factory()->create();
+        $owner->currentTeam->members()->attach($client, ['role' => TeamRole::Client->value]);
+        $project = Project::factory()->for($owner->currentTeam)->create();
+
+        $this->actingAs($client)
+            ->patch(route('projects.views.update', [$owner->currentTeam, $project, $project->views->first()]), [
+                'settings' => ['filters' => ['due' => 'today']],
+            ])
+            ->assertForbidden();
     }
 
     public function test_the_last_view_cannot_be_deleted()

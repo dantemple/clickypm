@@ -28,8 +28,24 @@ export type SortColumn = 'position' | 'title' | TaskColumn | FieldColumn;
 
 export type SortDirection = 'asc' | 'desc';
 
+/** Which due dates a view is narrowed to. */
+export type DueFilter = 'overdue' | 'today' | 'week' | 'none';
+
+/**
+ * What a view is narrowed to. A task has to pass every kind of filter that
+ * is set, and match any one of the choices within it. In `assignees` and
+ * `priorities`, 0 stands for unassigned and no priority.
+ */
+export type TaskFilters = {
+    assignees?: number[];
+    priorities?: number[];
+    tags?: number[];
+    due?: DueFilter | null;
+};
+
 export type ViewSettings = {
     show_closed: boolean;
+    filters?: TaskFilters;
     group_by?: GroupBy;
     sort?: { column: SortColumn; direction: SortDirection };
     columns?: (TaskColumn | FieldColumn)[];
