@@ -6,6 +6,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\GitHubWebhookController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\Projects\ApprovalController;
 use App\Http\Controllers\Projects\ArchivedProjectController;
 use App\Http\Controllers\Projects\AttachmentController;
 use App\Http\Controllers\Projects\CommentController;
@@ -53,6 +54,7 @@ Route::prefix('{current_team}')
         Route::get('projects/{project}', [ProjectController::class, 'show'])->name('projects.show');
         Route::patch('projects/{project}', [ProjectController::class, 'update'])->name('projects.update');
         Route::delete('projects/{project}', [ProjectController::class, 'destroy'])->name('projects.destroy');
+        Route::post('projects/{project}/duplicate', [ProjectController::class, 'duplicate'])->name('projects.duplicate');
         Route::post('projects/{project}/archive', [ProjectController::class, 'archive'])->name('projects.archive');
         Route::post('projects/{project}/unarchive', [ProjectController::class, 'unarchive'])->name('projects.unarchive');
         Route::post('projects/{project}/move', [ProjectController::class, 'move'])->name('projects.move');
@@ -71,7 +73,11 @@ Route::prefix('{current_team}')
         Route::post('projects/{project}/tasks', [TaskController::class, 'store'])->name('projects.tasks.store');
         Route::patch('projects/{project}/tasks/{task}', [TaskController::class, 'update'])->name('projects.tasks.update');
         Route::delete('projects/{project}/tasks/{task}', [TaskController::class, 'destroy'])->name('projects.tasks.destroy');
+        Route::post('projects/{project}/tasks/{task}/duplicate', [TaskController::class, 'duplicate'])->name('projects.tasks.duplicate');
+        Route::post('projects/{project}/tasks/{task}/approval', [ApprovalController::class, 'store'])->name('projects.tasks.approval.store');
+        Route::patch('projects/{project}/tasks/{task}/approval', [ApprovalController::class, 'update'])->name('projects.tasks.approval.update');
         Route::post('projects/{project}/tasks/{task}/move', [TaskController::class, 'move'])->name('projects.tasks.move');
+        Route::post('projects/{project}/tasks/{task}/decline', [TaskController::class, 'decline'])->name('projects.tasks.decline');
         Route::post('projects/{project}/tasks/{task}/accept', [TaskController::class, 'accept'])->name('projects.tasks.accept');
 
         Route::post('projects/{project}/tasks/{task}/subtasks', [SubtaskController::class, 'store'])->name('projects.tasks.subtasks.store');
@@ -87,6 +93,8 @@ Route::prefix('{current_team}')
         Route::delete('projects/{project}/dependencies/{dependency}', [DependencyController::class, 'destroy'])->name('projects.dependencies.destroy');
 
         Route::post('projects/{project}/tasks/{task}/comments', [CommentController::class, 'store'])->name('projects.tasks.comments.store');
+        Route::post('projects/{project}/tasks/{task}/comments/{comment}/task', [CommentController::class, 'createTask'])->name('projects.tasks.comments.createTask');
+        Route::get('projects/{project}/tasks/{task}/comments/{comment}/screenshots/{index}', [CommentController::class, 'screenshot'])->whereNumber('index')->name('projects.tasks.comments.screenshot');
         Route::patch('projects/{project}/tasks/{task}/comments/{comment}', [CommentController::class, 'update'])->name('projects.tasks.comments.update');
         Route::delete('projects/{project}/tasks/{task}/comments/{comment}', [CommentController::class, 'destroy'])->name('projects.tasks.comments.destroy');
     });

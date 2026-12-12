@@ -26,6 +26,7 @@ type TaskResult = {
     number: number;
     title: string;
     needs_triage: boolean;
+    declined_at: string | null;
     completed_at: string | null;
     project: { id: number; name: string; key: string; color: string };
     status: { id: number; name: string; color: string; is_done: boolean };
@@ -251,7 +252,9 @@ function CommandPalette({
                                         </span>
                                         {task.needs_triage && (
                                             <span className="shrink-0 rounded border px-1 text-[10px] text-muted-foreground uppercase">
-                                                Request
+                                                {task.declined_at
+                                                    ? 'Declined'
+                                                    : 'Request'}
                                             </span>
                                         )}
                                         <span className="ml-auto shrink-0 text-xs text-muted-foreground">

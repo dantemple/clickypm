@@ -3,14 +3,17 @@
 namespace App\Http\Controllers\Projects;
 
 use App\Actions\Projects\CreateProject;
+use App\Actions\Projects\DuplicateProject;
 use App\Actions\Projects\MoveProject;
 use App\Enums\ViewType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Projects\SaveProjectRequest;
 use App\Models\Project;
+use App\Models\ProjectView;
 use App\Models\Team;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 
@@ -37,6 +40,16 @@ class ProjectController extends Controller
         return to_route('projects.views.show', [$current_team, $project, $project->views()->first()]);
     }
 
+    public function duplicate(Request $request, Team $current_team, Project $project, DuplicateProject $duplicate): RedirectResponse
+    {
+        Gate::authorize('update', $project);
+        $data = $request->validate(['name' => ['required', 'string', 'max:255']]);
+        $copy = $duplicate->handle($project, $request->user(), $data['name']);
+        Inertia::flash('toast', ['type' => 'success', 'message' => __('Project copied. It’s hidden from clients until you share it.')]);
+
+        return to_route('projects.show', [$current_team, $copy]);
+    }
+
     /**
      * Open the project on its List view, passing along any ?task= to open.
      */
@@ -44,17 +57,28 @@ class ProjectController extends Controller
     {
         Gate::authorize('view', $project);
 
-        // Open on a List view, whatever order the tabs are in; fall back to
-        // the first tab if the project's List views have all been removed.
-        $view = $project->views()->where('type', ViewType::List)->first()
-            ?? $project->views()->firstOrFail();
+        $available = $project->views->filter(fn (ProjectView $view) => $view->availableFor($current_team));
+        $view = $available->firstWhere('type', ViewType::List) ?? $available->first();
+
+        // Disabling a module can hide every tab. Keep those tabs intact and
+        // create a single usable fallback even if two people open it at once.
+        if (! $view) {
+            $view = DB::transaction(function () use ($project) {
+                Project::whereKey($project->id)->lockForUpdate()->firstOrFail();
+
+                return $project->views()->firstOrCreate(
+                    ['type' => ViewType::List],
+                    ['name' => ViewType::List->label(), 'position' => (int) $project->views()->max('position') + 1],
+                );
+            });
+        }
 
         // Keep ?task= so links from emails open straight onto that task.
         return to_route('projects.views.show', [
             $current_team,
             $project,
             $view,
-            ...$request->only('task'),
+            ...$request->only('task', 'comment'),
         ]);
     }
 

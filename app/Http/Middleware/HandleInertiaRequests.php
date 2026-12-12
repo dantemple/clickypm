@@ -73,7 +73,7 @@ class HandleInertiaRequests extends Middleware
         return $team->projects()
             ->active()
             ->visibleTo($isClient)
-            ->unless($isClient, fn ($query) => $query->withCount(['tasks as requests_count' => fn ($query) => $query->where('needs_triage', true)]))
+            ->unless($isClient, fn ($query) => $query->withCount(['tasks as requests_count' => fn ($query) => $query->pendingRequests()]))
             ->get(['id', 'name', 'key', 'color'])
             ->map(fn (Project $project) => [
                 'id' => $project->id,

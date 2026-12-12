@@ -100,6 +100,7 @@ class SearchWorkspace
                 'number' => $task->number,
                 'title' => $task->title,
                 'needs_triage' => $task->needs_triage,
+                'declined_at' => $task->declined_at?->toIso8601String(),
                 'completed_at' => $task->completed_at?->toIso8601String(),
                 'project' => $task->project->only(['id', 'name', 'key', 'color']),
                 'status' => $task->status->only(['id', 'name', 'color', 'is_done']),

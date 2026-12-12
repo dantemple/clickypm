@@ -9,8 +9,10 @@ use App\Models\Task;
 use App\Models\Team;
 use App\Models\TeamInvitation;
 use App\Models\User;
+use App\Notifications\Tasks\ClientRequestDeclined;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\URL;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
@@ -127,6 +129,45 @@ class ClientAccessTest extends TestCase
             ->assertRedirect();
 
         $this->assertFalse($request->fresh()->needs_triage);
+    }
+
+    public function test_declined_requests_remain_readable_without_counting_as_pending(): void
+    {
+        Notification::fake();
+        [$owner, $client, $team] = $this->workspaceWithClient();
+        $project = Project::factory()->for($team)->create();
+        $request = Task::factory()->for($project)->create(['needs_triage' => true, 'created_by' => $client->id]);
+        $reason = 'Already covered in the homepage redesign.';
+        $url = route('projects.tasks.decline', [$team, $project, $request]);
+        $view = route('projects.views.show', [$team, $project, $project->views->first(), 'task' => $request->id]);
+        $this->actingAs($client)->post($url)->assertForbidden();
+        $this->actingAs($owner)->post($url, ['reason' => str_repeat('a', 2001)])->assertSessionHasErrors('reason');
+        $this->post($url, ['reason' => $reason])->assertSessionHasNoErrors();
+        $this->post($url)->assertSessionHasErrors('reason');
+        $this->assertNotNull($request->refresh()->declined_at);
+        $this->assertFalse($request->trashed());
+        $this->assertSame($reason, $request->activities()->where('type', 'declined')->sole()->data['reason']);
+        Notification::assertSentToTimes($client, ClientRequestDeclined::class, 1);
+        Notification::assertSentTo($client, ClientRequestDeclined::class, fn ($notification) => $notification->toArray($client)['url'] === $request->url()
+            && in_array($reason, $notification->toMail($client)->introLines, true));
+
+        $this->get(route('dashboard', $team))->assertInertia(fn (Assert $page) => $page
+            ->where('projects.0.requests_count', 0)->where('projectStats.0.requestsCount', 0));
+
+        $this->actingAs($client)->get($view)->assertInertia(fn (Assert $page) => $page
+            ->where('openTaskId', $request->id)->has('tasks', 0)
+            ->where('requests.0.decline_reason', $reason));
+
+        $other = User::factory()->create();
+        $team->members()->attach($other, ['role' => TeamRole::Client->value]);
+        $this->actingAs($other)->get($view)->assertInertia(fn (Assert $page) => $page
+            ->where('openTaskId', null)->has('requests', 0));
+
+        $this->actingAs($owner)->post(route('projects.tasks.accept', [$team, $project, $request]));
+        $this->assertNull($request->refresh()->declined_at);
+        $this->assertNull($request->decline_reason);
+        $this->assertFalse($request->needs_triage);
+        $this->post($url)->assertSessionHasErrors('reason');
     }
 
     public function test_internal_notes_are_hidden_from_clients()

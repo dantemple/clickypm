@@ -195,7 +195,8 @@ abstract class Tool
             'tags' => $task->tags->pluck('name')->all(),
             'is_milestone' => $task->is_milestone,
             // A client's request that nobody has accepted as a task yet.
-            'awaiting_triage' => $task->needs_triage,
+            'awaiting_triage' => $task->needs_triage && ! $task->declined_at,
+            'declined_at' => $task->declined_at?->toIso8601String(),
         ], fn (mixed $value) => $value !== null && $value !== [] && $value !== false) + ['done' => $task->completed_at !== null];
     }
 }

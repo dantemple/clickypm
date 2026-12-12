@@ -10,11 +10,15 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * @property int $id
  * @property int $task_id
  * @property int|null $user_id
+ * @property array<int,array{disk:string,path:string,mime:string}>|null $screenshots
+ * @property-read Collection<int, Task> $linkedTasks
  * @property string $body
  * @property bool $is_internal
  * @property CarbonImmutable|null $edited_at
@@ -24,10 +28,25 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
  * @property-read User|null $user
  * @property-read Collection<int, User> $mentions
  */
-#[Fillable(['user_id', 'body', 'is_internal', 'edited_at'])]
+#[Fillable(['user_id', 'body', 'screenshots', 'is_internal', 'edited_at'])]
 class Comment extends Model
 {
     use SendsLiveUpdates;
+
+    protected static function booted(): void
+    {
+        static::deleted(function (Comment $comment) {
+            foreach ($comment->screenshots ?? [] as $image) {
+                Storage::disk($image['disk'])->delete($image['path']);
+            }
+        });
+    }
+
+    /** @return HasMany<Task, $this> */
+    public function linkedTasks(): HasMany
+    {
+        return $this->hasMany(Task::class, 'source_comment_id');
+    }
 
     /**
      * How a mention is written in a comment's body: the name people read,
@@ -107,6 +126,8 @@ class Comment extends Model
         return [
             'id' => $this->id,
             'body' => $this->body,
+            'screenshot_count' => count($this->screenshots ?? []),
+            'linked_tasks' => $this->relationLoaded('linkedTasks') ? $this->linkedTasks->map->only(['id', 'number', 'title']) : [],
             'is_internal' => $this->is_internal,
             'user' => $this->user?->only(['id', 'name']),
             'edited_at' => $this->edited_at?->toIso8601String(),
@@ -123,6 +144,7 @@ class Comment extends Model
     {
         return [
             'is_internal' => 'boolean',
+            'screenshots' => 'array',
             'edited_at' => 'datetime',
         ];
     }

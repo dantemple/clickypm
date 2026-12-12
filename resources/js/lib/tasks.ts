@@ -144,8 +144,12 @@ export function acceptTask(task: Task): void {
 
 export function addComment(
     task: Task,
-    data: { body: string; is_internal: boolean },
-    callbacks: { onSuccess?: () => void; onFinish?: () => void } = {},
+    data: { body: string; is_internal: boolean; screenshots?: File[] },
+    callbacks: {
+        onSuccess?: () => void;
+        onFinish?: () => void;
+        onError?: (errors: Record<string, string>) => void;
+    } = {},
 ): void {
     router.post(
         storeCommentRoute.url({ project: task.project_id, task: task.id }),

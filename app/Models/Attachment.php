@@ -51,12 +51,24 @@ class Attachment extends Model
      */
     protected static function booted(): void
     {
-        static::created(fn (Attachment $attachment) => $attachment->task->recordActivity('attachment_added', ['name' => $attachment->name]));
+        static::created(function (Attachment $attachment) {
+            $attachment->resetApproval();
+            $attachment->task->recordActivity('attachment_added', ['name' => $attachment->name]);
+        });
 
         static::deleted(function (Attachment $attachment) {
+            $attachment->resetApproval();
             Storage::disk($attachment->disk)->delete($attachment->path);
             $attachment->task->recordActivity('attachment_removed', ['name' => $attachment->name]);
         });
+    }
+
+    private function resetApproval(): void
+    {
+        if ($this->task->approval) {
+            $this->task->approval = null;
+            $this->task->save();
+        }
     }
 
     /**

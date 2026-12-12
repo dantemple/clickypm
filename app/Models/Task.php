@@ -22,7 +22,11 @@ use Illuminate\Support\Facades\Storage;
  * @property int $project_id
  * @property int $number
  * @property int $status_id
+ * @property int|null $source_comment_id
+ * @property array<string, mixed>|null $approval
  * @property bool $needs_triage
+ * @property CarbonImmutable|null $declined_at
+ * @property string|null $decline_reason
  * @property string $title
  * @property string|null $description
  * @property TaskPriority|null $priority
@@ -55,7 +59,7 @@ use Illuminate\Support\Facades\Storage;
  * @property-read Collection<int, Tag> $tags
  * @property-read Collection<int, GitHubLink> $githubLinks
  */
-#[Fillable(['number', 'status_id', 'needs_triage', 'title', 'description', 'priority', 'assignee_id', 'due_date', 'start_date', 'is_milestone', 'progress', 'position', 'created_by'])]
+#[Fillable(['number', 'status_id', 'needs_triage', 'source_comment_id', 'declined_at', 'decline_reason', 'title', 'description', 'priority', 'assignee_id', 'due_date', 'start_date', 'is_milestone', 'progress', 'position', 'created_by'])]
 class Task extends Model
 {
     /** @use HasFactory<TaskFactory> */
@@ -85,6 +89,10 @@ class Task extends Model
 
         // A task counts as complete while it sits in a "done" status.
         static::saving(function (Task $task) {
+            if ($task->exists && $task->approval && $task->isDirty(['title', 'description'])) {
+                $task->approval = null;
+            }
+
             if (! $task->isDirty('status_id')) {
                 return;
             }
@@ -166,6 +174,14 @@ class Task extends Model
 
         if ($this->wasChanged('needs_triage') && ! $this->needs_triage) {
             $entries[] = ['accepted', []];
+        }
+
+        if ($this->wasChanged('declined_at') && $this->declined_at) {
+            $entries[] = ['declined', ['reason' => $this->decline_reason]];
+        }
+
+        if ($this->wasChanged('approval') && $this->approval === null) {
+            $entries[] = ['approval_reset', []];
         }
 
         if ($this->wasChanged('status_id')) {
@@ -345,8 +361,18 @@ class Task extends Model
     }
 
     /**
-     * Only the tasks the viewer may open. Clients see requests awaiting
-     * triage only when they raised them, so one client never reads another's.
+     * Declined requests stay in the request inbox, separate from project
+     * tasks, but no longer count towards the pending queue.
+     *
+     * @param  Builder<Task>  $query
+     */
+    public function scopePendingRequests(Builder $query): void
+    {
+        $query->where('needs_triage', true)->whereNull('declined_at');
+    }
+
+    /**
+     * Clients see only their own requests, including declined ones.
      *
      * @param  Builder<Task>  $query
      */
@@ -388,6 +414,8 @@ class Task extends Model
             'number' => $this->number,
             'status_id' => $this->status_id,
             'needs_triage' => $this->needs_triage,
+            'declined_at' => $this->declined_at?->toIso8601String(),
+            'decline_reason' => $this->decline_reason,
             'title' => $this->title,
             'description' => $this->description,
             'priority' => $this->priority?->value,
@@ -424,6 +452,8 @@ class Task extends Model
     {
         return [
             'needs_triage' => 'boolean',
+            'approval' => 'array',
+            'declined_at' => 'immutable_datetime',
             'priority' => TaskPriority::class,
             'due_date' => 'date',
             'start_date' => 'date',

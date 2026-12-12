@@ -72,6 +72,7 @@ class FindTasks extends Tool
         $state = $input['state'] ?? 'open';
 
         $query = $this->tasks($user, $team)
+            ->whereNull('declined_at')
             ->where('needs_triage', (bool) ($input['requests_only'] ?? false))
             ->when($state === 'open', fn (Builder $query) => $query->whereNull('completed_at'))
             ->when($state === 'done', fn (Builder $query) => $query->whereNotNull('completed_at'));

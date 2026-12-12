@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Projects;
 
 use App\Actions\Tasks\CreateTask;
+use App\Actions\Tasks\DuplicateTask;
+use App\Actions\Tasks\SendTaskNotifications;
 use App\Actions\Tasks\UpdateTask;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Tasks\SaveTaskRequest;
@@ -49,6 +51,17 @@ class TaskController extends Controller
         }
 
         return back();
+    }
+
+    public function duplicate(Request $request, Team $current_team, Project $project, Task $task, DuplicateTask $duplicate): RedirectResponse
+    {
+        Gate::authorize('update', $project);
+        abort_if($task->needs_triage, 422);
+        $data = $request->validate(['title' => ['required', 'string', 'max:255']]);
+        $copy = $duplicate->handle($task, $project, $request->user(), $data['title']);
+        Inertia::flash('toast', ['type' => 'success', 'message' => __('Task duplicated.')]);
+
+        return redirect()->to($copy->url());
     }
 
     /**
@@ -133,15 +146,44 @@ class TaskController extends Controller
     {
         Gate::authorize('update', $project);
 
-        $task->update(['needs_triage' => false]);
+        DB::transaction(function () use ($task) {
+            // Read the latest decision under the same lock used by decline.
+            $request = Task::lockForUpdate()->findOrFail($task->id);
+            $request->update(['needs_triage' => false, 'declined_at' => null, 'decline_reason' => null]);
+        });
 
         Inertia::flash('toast', ['type' => 'success', 'message' => __('Request accepted.')]);
 
         return back();
     }
 
+    public function decline(Request $request, Team $current_team, Project $project, Task $task, SendTaskNotifications $notifications): RedirectResponse
+    {
+        Gate::authorize('update', $project);
+
+        $data = $request->validate(['reason' => ['nullable', 'string', 'max:2000']]);
+
+        $declined = DB::transaction(function () use ($task, $data) {
+            $pending = Task::pendingRequests()->lockForUpdate()->find($task->id);
+            if ($pending) {
+                $pending->update(['declined_at' => now(), 'decline_reason' => $data['reason'] ?? null]);
+            }
+
+            return $pending;
+        });
+
+        if (! $declined) {
+            return back()->withErrors(['reason' => __('This request is no longer pending.')]);
+        }
+
+        $notifications->clientRequestDeclined($declined, $request->user());
+        Inertia::flash('toast', ['type' => 'success', 'message' => __('Request declined.')]);
+
+        return back();
+    }
+
     /**
-     * Move a task (or a declined client request) to the trash.
+     * Move a task to the trash.
      */
     public function destroy(Request $request, Team $current_team, Project $project, Task $task): RedirectResponse
     {

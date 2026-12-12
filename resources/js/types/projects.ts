@@ -152,6 +152,8 @@ export type Task = {
     number: number;
     status_id: number;
     needs_triage: boolean;
+    declined_at: string | null;
+    decline_reason: string | null;
     title: string;
     description: string | null;
     priority: Priority | null;
@@ -209,7 +211,24 @@ export type Activity = {
 /** Someone a comment @-mentions. */
 export type Mention = Pick<Member, 'id' | 'name'>;
 
+export type TaskApproval = {
+    id: string;
+    state: 'pending' | 'approved' | 'changes';
+    reviewer_id: number;
+    requested_at: string;
+    decided_at?: string;
+    reason?: string | null;
+};
+
+export type SourceComment = {
+    id: number;
+    task_id: number;
+    author: string | null;
+};
+
 export type Comment = {
+    screenshot_count: number;
+    linked_tasks: Pick<Task, 'id' | 'number' | 'title'>[];
     id: number;
     /** Mentions are written as `@[Name](user:id)`; see lib/mentions.ts. */
     body: string;

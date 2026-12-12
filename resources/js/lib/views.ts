@@ -20,11 +20,12 @@ export function saveViewSettings(
     projectId: number,
     view: ProjectView,
     settings: Partial<ViewSettings>,
+    onSuccess?: () => void,
 ): void {
     router.patch(
         updateViewRoute.url({ project: projectId, view: view.id }),
         { settings },
-        { preserveScroll: true, preserveState: true },
+        { preserveScroll: true, preserveState: true, onSuccess },
     );
 }
 

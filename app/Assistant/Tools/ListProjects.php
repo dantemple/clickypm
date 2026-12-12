@@ -57,7 +57,7 @@ class ListProjects extends Tool
                 'tasks as unassigned_count' => fn (Builder $query) => $open($query)->whereNull('assignee_id'),
                 'tasks as requests_count' => function (Builder $query) use ($user, $isClient) {
                     /** @var Builder<Task> $query */
-                    $query->visibleTo($user, $isClient)->where('needs_triage', true);
+                    $query->visibleTo($user, $isClient)->pendingRequests();
                 },
             ])
             ->orderBy('position')

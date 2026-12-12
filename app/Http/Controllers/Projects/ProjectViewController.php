@@ -8,6 +8,7 @@ use App\Enums\TeamRole;
 use App\Enums\ViewType;
 use App\Http\Controllers\Controller;
 use App\Models\Attachment;
+use App\Models\Comment;
 use App\Models\Project;
 use App\Models\ProjectView;
 use App\Models\Status;
@@ -44,8 +45,8 @@ class ProjectViewController extends Controller
         Gate::authorize('view', $project);
 
         // Views of a module that's switched off stay stored but aren't shown.
-        if (! $this->available($view, $current_team)) {
-            return to_route('projects.show', [$current_team, $project]);
+        if (! $view->availableFor($current_team)) {
+            return to_route('projects.show', [$current_team, $project, ...$request->only('task', 'comment')]);
         }
 
         $user = $request->user();
@@ -94,7 +95,7 @@ class ProjectViewController extends Controller
                 ]
                 : null,
             'canEdit' => $user->can('update', $project),
-            'views' => $project->views->filter(fn (ProjectView $view) => $this->available($view, $current_team))->values()->map->toViewData(),
+            'views' => $project->views->filter(fn (ProjectView $view) => $view->availableFor($current_team))->values()->map->toViewData(),
             'view' => $view->toViewData(),
             'statuses' => $project->statuses->map(fn (Status $status) => $status->only(['id', 'name', 'color', 'is_done'])),
             'tags' => $project->tags()->withCount('tasks')->get()->map->toTagData(),
@@ -116,8 +117,19 @@ class ProjectViewController extends Controller
                     ->map->toDependencyData()
                 : [],
             'openTaskId' => $openTask?->id,
+            'approval' => $current_team->hasFeature(TeamFeature::Approvals) ? $openTask?->approval : null,
+            'sourceComment' => function () use ($openTask, $user, $isClient, $project) {
+                if (! $openTask?->source_comment_id) {
+                    return null;
+                }
+                $comment = Comment::visibleTo($isClient)
+                    ->whereHas('task', fn ($query) => $query->where('project_id', $project->id)->visibleTo($user, $isClient))
+                    ->with('user:id,name')->find($openTask->source_comment_id);
+
+                return $comment ? ['id' => $comment->id, 'task_id' => $comment->task_id, 'author' => $comment->user?->name] : null;
+            },
             'comments' => fn () => $openTask
-                ? $openTask->comments()->visibleTo($isClient)->with('user:id,name')->get()->map->toCommentData()
+                ? $openTask->comments()->visibleTo($isClient)->with(['user:id,name', 'linkedTasks:id,source_comment_id,number,title'])->get()->map->toCommentData()
                 : [],
             'subtasks' => fn () => $openTask?->subtasks->map->toSubtaskData() ?? [],
             'attachments' => fn () => $openTask
@@ -131,7 +143,9 @@ class ProjectViewController extends Controller
                 ? $openTask->githubLinks->map->toLinkData()->values()
                 : [],
             'activity' => fn () => $openTask
-                ? $openTask->activities()->with('user:id,name')->get()
+                ? $openTask->activities()->with('user:id,name')
+                    ->unless($current_team->hasFeature(TeamFeature::Approvals), fn ($query) => $query->whereNotIn('type', ['approval_requested', 'approval_reset', 'approval_approved', 'approval_changes']))
+                    ->get()
                     ->when($isClient, fn ($activities) => $activities->reject(
                         fn (TaskActivity $activity) => $this->hiddenFromClients($activity, $current_team),
                     ))
@@ -149,14 +163,6 @@ class ProjectViewController extends Controller
                 ]),
             'priorities' => TaskPriority::options(),
         ]);
-    }
-
-    /**
-     * Whether the view belongs to a module the workspace has switched on.
-     */
-    private function available(ProjectView $view, Team $team): bool
-    {
-        return $view->type !== ViewType::Gantt || $team->hasFeature(TeamFeature::Gantt);
     }
 
     /**
@@ -259,7 +265,9 @@ class ProjectViewController extends Controller
     {
         Gate::authorize('update', $project);
 
-        if ($project->views()->count() <= 1) {
+        $next = $project->views->first(fn (ProjectView $other) => ! $other->is($view) && $other->availableFor($current_team));
+
+        if (! $next) {
             Inertia::flash('toast', ['type' => 'error', 'message' => __('A project needs at least one view.')]);
 
             return back();
@@ -267,6 +275,6 @@ class ProjectViewController extends Controller
 
         $view->delete();
 
-        return to_route('projects.views.show', [$current_team, $project, $project->views()->first()]);
+        return to_route('projects.views.show', [$current_team, $project, $next]);
     }
 }

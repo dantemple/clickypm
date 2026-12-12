@@ -7,6 +7,8 @@ const WORKSPACE_PROPS = [
     'projects',
     'projectStats',
     'myTasks',
+    'myTaskStats',
+    'clientWork',
     'trashedProjects',
     'trashedTasks',
 ];
@@ -41,6 +43,8 @@ const TASK_PROPS = [
     'attachments',
     'activity',
     'githubLinks',
+    'sourceComment',
+    'approval',
 ];
 
 /** Props the sidebar's notification bell shows. */

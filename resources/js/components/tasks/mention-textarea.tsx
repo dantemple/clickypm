@@ -38,6 +38,7 @@ export function MentionTextarea({
     rows?: number;
     placeholder?: string;
     autoFocus?: boolean;
+    disabled?: boolean;
     'aria-label'?: string;
 }) {
     const textarea = useRef<HTMLTextAreaElement>(null);

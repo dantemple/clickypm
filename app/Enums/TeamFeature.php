@@ -10,6 +10,7 @@ enum TeamFeature: string
 {
     case Gantt = 'gantt';
     case GitHub = 'github';
+    case Approvals = 'approvals';
     case Assistant = 'assistant';
 
     /**
@@ -20,6 +21,7 @@ enum TeamFeature: string
         return match ($this) {
             self::Gantt => 'Gantt charts',
             self::GitHub => 'GitHub',
+            self::Approvals => 'Client approvals',
             self::Assistant => 'Ask',
         };
     }
@@ -32,6 +34,7 @@ enum TeamFeature: string
         return match ($this) {
             self::Gantt => 'A Gantt view for projects, with start dates and milestones on tasks.',
             self::GitHub => 'Pull requests and commits that mention a task key (WEB-42) show up on the task, and can move it along as they open and merge.',
+            self::Approvals => 'Ask a client to approve a task or request changes. Decisions appear in the task history.',
             self::Assistant => 'An Ask page where members put questions about the workspace and get answers drawn from its projects, tasks and comments. Questions and the task details needed to answer them are sent to Anthropic\'s Claude.',
         };
     }

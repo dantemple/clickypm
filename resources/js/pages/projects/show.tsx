@@ -3,6 +3,7 @@ import {
     Archive,
     ArchiveRestore,
     Columns3,
+    Copy,
     Eye,
     EyeOff,
     FolderInput,
@@ -45,14 +46,8 @@ import { RequestsInbox } from '@/components/tasks/requests-inbox';
 import { GitHubDialog } from '@/components/projects/github-dialog';
 import { TaskSheet } from '@/components/tasks/task-sheet';
 import { Button } from '@/components/ui/button';
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
+import { NewTaskDialog } from '@/components/tasks/new-task-dialog';
+import { DuplicateDialog } from '@/components/projects/duplicate-dialog';
 import {
     DropdownMenu,
     DropdownMenuCheckboxItem,
@@ -66,7 +61,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { Label } from '@/components/ui/label';
 import { BoardView } from '@/components/views/board-view';
 import { FilterMenu } from '@/components/views/filter-menu';
 import { ListView } from '@/components/views/list-view';
@@ -76,8 +70,7 @@ import {
     tableColumns,
 } from '@/components/views/table-view';
 import { cleanFilters, countFilters, matchesFilters } from '@/lib/filters';
-import { createTask, formatFileSize, matchesSearch } from '@/lib/tasks';
-import { cn } from '@/lib/utils';
+import { matchesSearch } from '@/lib/tasks';
 import { useProjectLiveUpdates } from '@/lib/live-updates';
 import { saveViewSettings } from '@/lib/views';
 import {
@@ -104,6 +97,8 @@ import type {
     Tag,
     Task,
     TaskDependency,
+    TaskApproval,
+    SourceComment,
     ViewSettings,
 } from '@/types';
 
@@ -125,6 +120,8 @@ type Props = {
     githubLinks: GitHubLink[];
     openTaskId: number | null;
     comments: Comment[];
+    approval: TaskApproval | null;
+    sourceComment: SourceComment | null;
     subtasks: Subtask[];
     attachments: Attachment[];
     activity: Activity[];
@@ -167,6 +164,8 @@ export default function ProjectShow({
     tasks,
     requests,
     openTaskId,
+    approval,
+    sourceComment,
     comments,
     subtasks,
     attachments,
@@ -187,6 +186,7 @@ export default function ProjectShow({
     const [tagsOpen, setTagsOpen] = useState(false);
     const [fieldsOpen, setFieldsOpen] = useState(false);
     const [githubOpen, setGithubOpen] = useState(false);
+    const [duplicating, setDuplicating] = useState(false);
     const [moveOpen, setMoveOpen] = useState(false);
     const canMove = project.canDelete && useMoveDestinations().length > 0;
     const [newTaskOpen, setNewTaskOpen] = useState(false);
@@ -195,7 +195,7 @@ export default function ProjectShow({
     const [mounted, setMounted] = useState(false);
     useEffect(() => setMounted(true), []);
 
-    // Clients can't change the team's saved views, so their tweaks stay local.
+    // Filters are personal until explicitly saved. Clients keep all changes local.
     const [localSettings, setLocalSettings] = useState<{
         viewId: number;
         settings: Partial<ViewSettings>;
@@ -205,7 +205,7 @@ export default function ProjectShow({
         ...(localSettings?.viewId === view.id ? localSettings.settings : {}),
     };
     const changeSettings = (changes: Partial<ViewSettings>) => {
-        if (canEdit) {
+        if (canEdit && !('filters' in changes || 'show_closed' in changes)) {
             saveViewSettings(project.id, view, changes);
 
             return;
@@ -246,6 +246,24 @@ export default function ProjectShow({
     );
     const filters = cleanFilters(settings.filters, members, tags);
     const filterCount = countFilters(filters);
+    const filtersChanged =
+        settings.show_closed !== view.settings.show_closed ||
+        JSON.stringify(filters) !==
+            JSON.stringify(cleanFilters(view.settings.filters, members, tags));
+
+    const saveFilters = () => {
+        saveViewSettings(
+            project.id,
+            view,
+            { filters, show_closed: settings.show_closed },
+            () => {
+                setLocalSettings((current) =>
+                    current === localSettings ? null : current,
+                );
+                toast.success('Filters saved for everyone using this view');
+            },
+        );
+    };
     const visibleTasks = tasks.filter(
         (task) =>
             (settings.show_closed || !doneStatusIds.has(task.status_id)) &&
@@ -283,13 +301,25 @@ export default function ProjectShow({
 
     // The views' own "add task" rows are enough once a project has tasks;
     // before that, or when a search or filter finds nothing, say so plainly.
-    const noTasksYet = tasks.length === 0 && view.type !== 'gantt';
     const searching = search.trim() !== '';
-    const nothingFound =
-        !noTasksYet &&
-        (searching || filterCount > 0) &&
-        visibleTasks.length === 0 &&
+    const visibleRequests = requests.filter((request) =>
+        matchesSearch(request, search, project.key),
+    );
+    const noTasksYet =
+        !searching &&
+        tasks.length === 0 &&
+        requests.length === 0 &&
         view.type !== 'gantt';
+    const nothingFound =
+        visibleTasks.length === 0 &&
+        (searching
+            ? visibleRequests.length === 0
+            : tasks.length > 0 && filterCount > 0 && view.type !== 'gantt');
+    const showViewContent =
+        !noTasksYet &&
+        !nothingFound &&
+        !(searching && visibleTasks.length === 0) &&
+        (tasks.length > 0 || view.type === 'gantt');
 
     // The open task lives in the URL (?task=) so it can be linked to, and so
     // the server sends that task's comments along with every page refresh.
@@ -309,6 +339,8 @@ export default function ProjectShow({
                     'attachments',
                     'activity',
                     'githubLinks',
+                    'approval',
+                    'sourceComment',
                 ],
                 preserveState: true,
                 preserveScroll: true,
@@ -370,6 +402,11 @@ export default function ProjectShow({
                                     onSelect={() => setSettingsOpen(true)}
                                 >
                                     <Settings /> Project settings
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    onSelect={() => setDuplicating(true)}
+                                >
+                                    <Copy /> Duplicate project
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                     onSelect={() => setStatusesOpen(true)}
@@ -447,7 +484,7 @@ export default function ProjectShow({
                         <Input
                             type="search"
                             value={search}
-                            placeholder="Search tasks"
+                            placeholder="Search tasks and requests"
                             className="h-8 w-48 pl-8 sm:w-60"
                             onChange={(event) => setSearch(event.target.value)}
                         />
@@ -588,6 +625,26 @@ export default function ProjectShow({
                             : `Closed hidden (${closedCount})`}
                     </Button>
 
+                    {canEdit && filtersChanged && (
+                        <>
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={saveFilters}
+                                title="Save these filters for everyone using this view"
+                            >
+                                Save to view
+                            </Button>
+                            <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setLocalSettings(null)}
+                            >
+                                Reset filters
+                            </Button>
+                        </>
+                    )}
+
                     <Button
                         size="sm"
                         className="ml-auto"
@@ -598,7 +655,10 @@ export default function ProjectShow({
                 </div>
 
                 <div className="min-h-0 flex-1 overflow-y-auto">
-                    <RequestsInbox requests={requests} />
+                    <RequestsInbox
+                        requests={visibleRequests}
+                        searching={searching}
+                    />
                     {noTasksYet && (
                         <EmptyState
                             icon={ListPlus}
@@ -624,7 +684,7 @@ export default function ProjectShow({
                             className="m-4"
                             title={
                                 searching
-                                    ? `No tasks match “${search.trim()}”`
+                                    ? `No tasks or requests match “${search.trim()}”`
                                     : 'No tasks match these filters'
                             }
                             description={
@@ -659,13 +719,13 @@ export default function ProjectShow({
                             </div>
                         </EmptyState>
                     )}
-                    {view.type === 'list' && !noTasksYet && !nothingFound && (
+                    {view.type === 'list' && showViewContent && (
                         <ListView tasks={visibleTasks} settings={settings} />
                     )}
-                    {view.type === 'board' && !noTasksYet && !nothingFound && (
+                    {view.type === 'board' && showViewContent && (
                         <BoardView tasks={visibleTasks} settings={settings} />
                     )}
-                    {view.type === 'table' && !noTasksYet && !nothingFound && (
+                    {view.type === 'table' && showViewContent && (
                         <TableView
                             tasks={visibleTasks}
                             settings={settings}
@@ -673,6 +733,7 @@ export default function ProjectShow({
                         />
                     )}
                     {view.type === 'gantt' &&
+                        showViewContent &&
                         (mounted ? (
                             <Suspense fallback={<LoadingView />}>
                                 <GanttView
@@ -700,6 +761,8 @@ export default function ProjectShow({
                               attachments,
                               activity,
                               githubLinks,
+                              approval,
+                              sourceComment,
                           }
                         : {
                               comments: [],
@@ -724,6 +787,12 @@ export default function ProjectShow({
 
             {canEdit && (
                 <>
+                    {duplicating && (
+                        <DuplicateDialog
+                            project={project}
+                            onClose={() => setDuplicating(false)}
+                        />
+                    )}
                     <ProjectSettingsDialog
                         project={project}
                         open={settingsOpen}
@@ -771,153 +840,6 @@ export default function ProjectShow({
                 </>
             )}
         </ProjectContext.Provider>
-    );
-}
-
-function NewTaskDialog({
-    projectId,
-    isRequest,
-    maxUploadMegabytes,
-    open,
-    onOpenChange,
-}: {
-    projectId: number;
-    isRequest: boolean;
-    maxUploadMegabytes: number;
-    open: boolean;
-    onOpenChange: (open: boolean) => void;
-}) {
-    const [title, setTitle] = useState('');
-    const [description, setDescription] = useState('');
-    const [files, setFiles] = useState<File[]>([]);
-    const [processing, setProcessing] = useState(false);
-
-    // Everything goes up in one request here, so cap the combined size.
-    const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
-    const tooBig = totalBytes > maxUploadMegabytes * 1024 * 1024;
-
-    const submit = () => {
-        if (title.trim() === '' || tooBig) {
-            return;
-        }
-
-        setProcessing(true);
-        createTask(
-            projectId,
-            {
-                title: title.trim(),
-                description: description.trim() || null,
-                ...(files.length > 0 ? { attachments: files } : {}),
-            },
-            {
-                onSuccess: () => {
-                    setTitle('');
-                    setDescription('');
-                    setFiles([]);
-                    onOpenChange(false);
-                },
-                onFinish: () => setProcessing(false),
-            },
-        );
-    };
-
-    return (
-        <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent>
-                <form
-                    className="space-y-5"
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        submit();
-                    }}
-                >
-                    <DialogHeader>
-                        <DialogTitle>
-                            {isRequest ? 'Request a task' : 'New task'}
-                        </DialogTitle>
-                        <DialogDescription>
-                            {isRequest
-                                ? 'The team will review your request before it’s added to the project. You can follow up in the comments.'
-                                : 'Added to the first open status. You can set the rest afterwards.'}
-                        </DialogDescription>
-                    </DialogHeader>
-
-                    <div className="grid gap-2">
-                        <Label htmlFor="new-task-title">Title</Label>
-                        <Input
-                            id="new-task-title"
-                            autoFocus
-                            value={title}
-                            placeholder={
-                                isRequest ? 'What do you need?' : 'Task name'
-                            }
-                            onChange={(event) => setTitle(event.target.value)}
-                        />
-                    </div>
-
-                    <div className="grid gap-2">
-                        <Label htmlFor="new-task-description">
-                            Details{' '}
-                            <span className="font-normal text-muted-foreground">
-                                (optional)
-                            </span>
-                        </Label>
-                        <textarea
-                            id="new-task-description"
-                            rows={4}
-                            value={description}
-                            className="rounded-md border bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            onChange={(event) =>
-                                setDescription(event.target.value)
-                            }
-                        />
-                    </div>
-
-                    <div className="grid gap-2">
-                        <Label htmlFor="new-task-files">
-                            Attachments{' '}
-                            <span className="font-normal text-muted-foreground">
-                                (optional, up to {maxUploadMegabytes} MB in
-                                total)
-                            </span>
-                        </Label>
-                        <Input
-                            id="new-task-files"
-                            type="file"
-                            multiple
-                            onChange={(event) =>
-                                setFiles(Array.from(event.target.files ?? []))
-                            }
-                        />
-                        {files.length > 0 && (
-                            <p
-                                className={cn(
-                                    'text-xs text-muted-foreground',
-                                    tooBig && 'text-destructive',
-                                )}
-                            >
-                                {files.length}{' '}
-                                {files.length === 1 ? 'file' : 'files'},{' '}
-                                {formatFileSize(totalBytes)}
-                                {tooBig &&
-                                    ' — too large; attach the rest from the task once it’s created.'}
-                            </p>
-                        )}
-                    </div>
-
-                    <DialogFooter>
-                        <Button
-                            type="submit"
-                            disabled={
-                                title.trim() === '' || tooBig || processing
-                            }
-                        >
-                            {isRequest ? 'Send request' : 'Create task'}
-                        </Button>
-                    </DialogFooter>
-                </form>
-            </DialogContent>
-        </Dialog>
     );
 }
 

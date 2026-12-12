@@ -54,7 +54,9 @@ class TaskController extends Controller
             ->when(isset($filters['assignee_id']), fn (Builder $query) => $query->where('assignee_id', $filters['assignee_id'] === 'me' ? $user->id : $filters['assignee_id']))
             ->when(isset($filters['priority']), fn (Builder $query) => $query->where('priority', $filters['priority']))
             ->when(isset($filters['done']), fn (Builder $query) => $filters['done'] ? $query->whereNotNull('completed_at') : $query->whereNull('completed_at'))
-            ->when(isset($filters['needs_triage']), fn (Builder $query) => $query->where('needs_triage', (bool) $filters['needs_triage']))
+            ->when(isset($filters['needs_triage']), fn (Builder $query) => $filters['needs_triage']
+                ? $query->pendingRequests()
+                : $query->where(fn (Builder $tasks) => $tasks->where('needs_triage', false)->orWhereNotNull('declined_at')))
             ->when(isset($filters['search']), fn (Builder $query) => $query->whereLike('title', '%'.$filters['search'].'%'))
             ->orderBy('position')
             ->orderBy('id')

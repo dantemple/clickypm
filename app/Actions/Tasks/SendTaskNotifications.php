@@ -7,7 +7,9 @@ use App\Models\Comment;
 use App\Models\Task;
 use App\Models\Team;
 use App\Models\User;
+use App\Notifications\Tasks\ApprovalChanged;
 use App\Notifications\Tasks\ClientRequestCreated;
+use App\Notifications\Tasks\ClientRequestDeclined;
 use App\Notifications\Tasks\CommentMentioned;
 use App\Notifications\Tasks\CommentPosted;
 use App\Notifications\Tasks\TaskAssigned;
@@ -53,6 +55,18 @@ class SendTaskNotifications
             $task->creator,
             new ClientRequestCreated($task),
         );
+    }
+
+    public function approvalChanged(Task $task, User $actor, User $recipient): void
+    {
+        $this->send(collect([$recipient]), $task, $actor, new ApprovalChanged($task, $actor));
+    }
+
+    public function clientRequestDeclined(Task $task, User $actor): void
+    {
+        if ($task->creator) {
+            $this->send(collect([$task->creator]), $task, $actor, new ClientRequestDeclined($task, $actor));
+        }
     }
 
     /**

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Concerns\SendsLiveUpdates;
+use App\Enums\TeamFeature;
 use App\Enums\ViewType;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -25,6 +26,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class ProjectView extends Model
 {
     use SendsLiveUpdates;
+
+    public function availableFor(Team $team): bool
+    {
+        return $this->type !== ViewType::Gantt || $team->hasFeature(TeamFeature::Gantt);
+    }
 
     /**
      * Get the project the view belongs to.

@@ -35,7 +35,9 @@ class TaskResource extends JsonResource
             'start_date' => $this->start_date?->toDateString(),
             'is_milestone' => $this->is_milestone,
             'progress' => $this->progress,
-            'needs_triage' => $this->needs_triage,
+            'needs_triage' => $this->needs_triage && ! $this->declined_at,
+            'declined_at' => $this->declined_at?->toIso8601String(),
+            'decline_reason' => $this->decline_reason,
             'position' => $this->position,
             'tags' => TagResource::collection($this->whenLoaded('tags')),
             // Keyed by custom field id.

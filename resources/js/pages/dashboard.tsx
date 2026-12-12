@@ -1,10 +1,14 @@
-import { Head, Link, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { CalendarCheck, FolderPlus, PartyPopper } from 'lucide-react';
 import { useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { EmptyState } from '@/components/empty-state';
 import PendingInvitationsModal from '@/components/pending-invitations-modal';
 import { ProgressRing } from '@/components/progress-ring';
+import {
+    ClientDashboard,
+    type ClientWork,
+} from '@/components/projects/client-dashboard';
 import CreateProjectModal from '@/components/projects/create-project-modal';
 import { PriorityFlag, StatusBadge } from '@/components/tasks/pickers';
 import { Button } from '@/components/ui/button';
@@ -17,13 +21,25 @@ import type { DashboardInvitation, DashboardTask, ProjectStats } from '@/types';
 type Props = {
     pendingInvitations?: DashboardInvitation[];
     projectStats: ProjectStats[];
-    myTasks: DashboardTask[];
+    clientWork?: ClientWork[];
+    maxUploadMegabytes?: number;
+    myTasks?: DashboardTask[];
+    myTaskStats?: {
+        total: number;
+        dueCounts: Record<string, number>;
+        due: string | null;
+        page: number;
+        lastPage: number;
+    };
 };
 
 export default function Dashboard({
     pendingInvitations = [],
     projectStats,
+    clientWork,
+    maxUploadMegabytes,
     myTasks,
+    myTaskStats,
 }: Props) {
     const { auth, currentTeam } = usePage().props;
     const [showInvitations, setShowInvitations] = useState(
@@ -38,98 +54,167 @@ export default function Dashboard({
                 open={pendingInvitations.length > 0 && showInvitations}
                 onOpenChange={setShowInvitations}
             />
-            <div className="flex flex-1 flex-col gap-8 p-4 md:p-6">
-                <div>
-                    <h1 className="text-2xl font-semibold">
-                        Hi, {auth.user.name.split(' ')[0]}
-                    </h1>
-                    <p className="text-sm text-muted-foreground">
-                        Here’s what’s happening in {currentTeam?.name}.
-                    </p>
-                </div>
-
-                <section className="space-y-3">
-                    <div className="flex items-center justify-between">
-                        <h2 className="font-semibold">Projects</h2>
-                        {currentTeam?.role !== 'client' && (
-                            <CreateProjectModal>
-                                <Button variant="outline" size="sm">
-                                    <FolderPlus /> New project
-                                </Button>
-                            </CreateProjectModal>
-                        )}
+            {clientWork && maxUploadMegabytes ? (
+                <ClientDashboard
+                    projects={projectStats}
+                    work={clientWork}
+                    maxUploadMegabytes={maxUploadMegabytes}
+                />
+            ) : (
+                <div className="flex flex-1 flex-col gap-8 p-4 md:p-6">
+                    <div>
+                        <h1 className="text-2xl font-semibold">
+                            Hi, {auth.user.name.split(' ')[0]}
+                        </h1>
+                        <p className="text-sm text-muted-foreground">
+                            Here’s what’s happening in {currentTeam?.name}.
+                        </p>
                     </div>
 
-                    {projectStats.length === 0 ? (
-                        <EmptyState
-                            icon={FolderPlus}
-                            title="No projects yet"
-                            description={
-                                currentTeam?.role === 'client'
-                                    ? 'Projects shared with you will show up here.'
-                                    : 'Projects hold your tasks. Create one to get started.'
-                            }
-                        >
+                    <section className="space-y-3">
+                        <div className="flex items-center justify-between">
+                            <h2 className="font-semibold">Projects</h2>
                             {currentTeam?.role !== 'client' && (
                                 <CreateProjectModal>
-                                    <Button>
-                                        <FolderPlus /> Create your first project
+                                    <Button variant="outline" size="sm">
+                                        <FolderPlus /> New project
                                     </Button>
                                 </CreateProjectModal>
                             )}
-                        </EmptyState>
-                    ) : (
-                        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                            {projectStats.map((project) => (
-                                <ProjectCard
-                                    key={project.id}
-                                    project={project}
-                                />
-                            ))}
                         </div>
-                    )}
-                </section>
 
-                <AssignedToMe tasks={myTasks} />
-            </div>
+                        {projectStats.length === 0 ? (
+                            <EmptyState
+                                icon={FolderPlus}
+                                title="No projects yet"
+                                description={
+                                    currentTeam?.role === 'client'
+                                        ? 'Projects shared with you will show up here.'
+                                        : 'Projects hold your tasks. Create one to get started.'
+                                }
+                            >
+                                {currentTeam?.role !== 'client' && (
+                                    <CreateProjectModal>
+                                        <Button>
+                                            <FolderPlus /> Create your first
+                                            project
+                                        </Button>
+                                    </CreateProjectModal>
+                                )}
+                            </EmptyState>
+                        ) : (
+                            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                                {projectStats.map((project) => (
+                                    <ProjectCard
+                                        key={project.id}
+                                        project={project}
+                                    />
+                                ))}
+                            </div>
+                        )}
+                    </section>
+
+                    {myTasks && myTaskStats && (
+                        <AssignedToMe tasks={myTasks} stats={myTaskStats} />
+                    )}
+                </div>
+            )}
         </>
     );
 }
 
-function AssignedToMe({ tasks }: { tasks: DashboardTask[] }) {
-    const [filter, setFilter] = useState<'all' | 'today'>('all');
+function AssignedToMe({
+    tasks,
+    stats,
+}: {
+    tasks: DashboardTask[];
+    stats: NonNullable<Props['myTaskStats']>;
+}) {
+    const { currentTeam } = usePage().props;
     const today = todayString();
-    const dueToday = tasks.filter((task) => task.due_date === today);
-    const visible = filter === 'today' ? dueToday : tasks;
+    const { total, dueCounts, due, page, lastPage } = stats;
+    const load = (date: string | null, nextPage = 1) => {
+        if (!currentTeam) return;
+        router.get(
+            dashboard.url(currentTeam.slug),
+            {
+                ...(date && { due: date }),
+                ...(nextPage > 1 && { page: nextPage }),
+            },
+            {
+                only: ['myTasks', 'myTaskStats'],
+                preserveScroll: true,
+                preserveState: true,
+            },
+        );
+    };
 
     return (
         <section className="space-y-3">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="font-semibold">Assigned to me</h2>
-                {tasks.length > 0 && (
+                {total > 0 && (
                     <div className="flex gap-1.5">
                         <FilterPill
-                            active={filter === 'all'}
-                            onClick={() => setFilter('all')}
+                            active={due === null}
+                            onClick={() => load(null)}
                         >
-                            All · {tasks.length}
+                            All · {total}
                         </FilterPill>
                         <FilterPill
-                            active={filter === 'today'}
-                            onClick={() => setFilter('today')}
+                            active={due === today}
+                            onClick={() => load(today)}
                         >
-                            Due today · {dueToday.length}
+                            Due today · {dueCounts[today] ?? 0}
                         </FilterPill>
                     </div>
                 )}
             </div>
 
-            {visible.length === 0 ? (
-                filter === 'today' ? (
+            {due && due !== today && (
+                <p className="text-sm">
+                    Due {formatDue(due)}{' '}
+                    <Button variant="link" size="sm" onClick={() => load(null)}>
+                        Clear date
+                    </Button>
+                </p>
+            )}
+            {lastPage > 1 && (
+                <nav
+                    aria-label="Assigned tasks"
+                    className="flex items-center justify-end gap-3 text-sm"
+                >
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={page === 1}
+                        onClick={() => load(due, page - 1)}
+                    >
+                        Previous
+                    </Button>
+                    <span aria-live="polite">
+                        Page {page} of {lastPage}
+                    </span>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={page === lastPage}
+                        onClick={() => load(due, page + 1)}
+                    >
+                        Next
+                    </Button>
+                </nav>
+            )}
+            {tasks.length === 0 ? (
+                due !== null ? (
                     <EmptyState
                         icon={CalendarCheck}
-                        title="Nothing due today"
-                        description="None of your tasks are due today."
+                        title={
+                            due === today
+                                ? 'Nothing due today'
+                                : 'Nothing due on this date'
+                        }
+                        description="No open tasks are due on this date."
                     />
                 ) : (
                     <EmptyState
@@ -147,7 +232,7 @@ function AssignedToMe({ tasks }: { tasks: DashboardTask[] }) {
                         <span className="text-right">Status</span>
                     </div>
                     <ul className="space-y-2">
-                        {visible.map((task) => (
+                        {tasks.map((task) => (
                             <li key={task.id}>
                                 <AssignedTaskCard task={task} today={today} />
                             </li>
@@ -196,7 +281,10 @@ function AssignedTaskCard({
 
     return (
         <Link
-            href={showProject.url({ project: task.project.id })}
+            href={showProject.url(
+                { project: task.project.id },
+                { query: { task: task.id } },
+            )}
             className={cn(
                 'grid grid-cols-[3.5rem_1fr_auto] items-center gap-3 rounded-xl border bg-card px-4 py-3.5 text-sm transition-colors hover:bg-muted/50 md:grid-cols-[6rem_1fr_12rem_8rem] md:gap-4',
                 dueToday &&
@@ -261,10 +349,22 @@ function ProjectCard({ project }: { project: ProjectStats }) {
             <div className="flex flex-1 flex-col justify-center py-4">
                 {project.tasksCount === 0 ? (
                     <div className="space-y-1 font-medium">
-                        <p>No tasks yet.</p>
-                        <p className="opacity-90 group-hover:underline">
-                            Add the first one →
-                        </p>
+                        {project.requestsCount > 0 ? (
+                            <p>
+                                {project.requestsCount}{' '}
+                                {project.requestsCount === 1
+                                    ? 'request'
+                                    : 'requests'}{' '}
+                                awaiting review
+                            </p>
+                        ) : (
+                            <>
+                                <p>No tasks yet.</p>
+                                <p className="opacity-90 group-hover:underline">
+                                    Add the first one →
+                                </p>
+                            </>
+                        )}
                     </div>
                 ) : (
                     <div className="flex items-center gap-4">

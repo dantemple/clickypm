@@ -1,7 +1,26 @@
-import { usePage } from '@inertiajs/react';
-import { ChevronDown, ChevronUp, Lock, Pencil, Trash2 } from 'lucide-react';
+import { Link, usePage } from '@inertiajs/react';
+import {
+    ChevronDown,
+    ChevronUp,
+    Lock,
+    Pencil,
+    Trash2,
+    MoreHorizontal,
+    ListPlus,
+    X,
+} from 'lucide-react';
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
+import { toast } from 'sonner';
+import { CommentTaskDialog } from '@/components/tasks/comment-task-dialog';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { show as showProject } from '@/routes/projects';
+import { screenshot } from '@/routes/projects/tasks/comments';
 import { useProject } from '@/components/projects/project-context';
 import { MentionTextarea } from '@/components/tasks/mention-textarea';
 import { MemberAvatar, StatusBadge } from '@/components/tasks/pickers';
@@ -13,6 +32,7 @@ import {
     addComment,
     deleteComment,
     formatDateTime,
+    taskKey,
     formatDue,
     updateComment,
 } from '@/lib/tasks';
@@ -206,10 +226,24 @@ function describeActivity({ type, data }: Activity): ReactNode {
     };
 
     switch (type) {
+        case 'approval_requested':
+            return <>requested approval from {text(data.name)}</>;
+        case 'approval_approved':
+            return 'approved the task';
+        case 'approval_changes':
+            return <>requested changes — {quote(data.reason)}</>;
+        case 'approval_reset':
+            return 'cleared the current approval';
         case 'created':
             return 'created this task';
         case 'requested':
             return 'requested this task';
+        case 'declined':
+            return data.reason ? (
+                <>declined the request with the reason {quote(data.reason)}</>
+            ) : (
+                'declined the request'
+            );
         case 'accepted':
             return 'accepted the request';
         case 'restored':
@@ -385,7 +419,16 @@ function mentionable(members: Member[], internal: boolean): Member[] {
 
 function CommentItem({ task, comment }: { task: Task; comment: Comment }) {
     const { auth } = usePage().props;
-    const { members } = useProject();
+    const { members, canEdit, project } = useProject();
+    const [creating, setCreating] = useState(false);
+    const row = useRef<HTMLLIElement>(null);
+    const target =
+        Number(
+            new URLSearchParams(usePage().url.split('?')[1]).get('comment'),
+        ) === comment.id;
+    useEffect(() => {
+        if (target) row.current?.scrollIntoView({ block: 'center' });
+    }, [target]);
     const [editing, setEditing] = useState(false);
     const author = comment.user?.name ?? 'Deleted user';
     const member = members.find((member) => member.id === comment.user?.id);
@@ -394,8 +437,10 @@ function CommentItem({ task, comment }: { task: Task; comment: Comment }) {
 
     return (
         <li
+            ref={row}
             className={cn(
                 'group flex gap-3 rounded-md p-2',
+                target && 'bg-muted ring-1 ring-border',
                 comment.is_internal &&
                     'bg-amber-50 ring-1 ring-amber-200 dark:bg-amber-500/10 dark:ring-amber-500/30',
             )}
@@ -428,28 +473,55 @@ function CommentItem({ task, comment }: { task: Task; comment: Comment }) {
                             (edited)
                         </span>
                     )}
-                    {mine && !editing && (
-                        <span className="ml-auto flex items-center opacity-0 group-hover:opacity-100 has-[:focus-visible]:opacity-100">
-                            <button
-                                type="button"
-                                title="Edit comment"
-                                className="rounded p-1 text-muted-foreground hover:text-foreground"
-                                onClick={() => setEditing(true)}
-                            >
-                                <Pencil className="size-3.5" />
-                            </button>
-                            <button
-                                type="button"
-                                title="Delete comment"
-                                className="rounded p-1 text-muted-foreground hover:text-destructive"
-                                onClick={() =>
-                                    confirm('Delete this comment?') &&
-                                    deleteComment(task, comment)
-                                }
-                            >
-                                <Trash2 className="size-3.5" />
-                            </button>
-                        </span>
+                    {(canEdit || mine) && !editing && (
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    className="ml-auto size-7 text-muted-foreground"
+                                    aria-label="Comment actions"
+                                >
+                                    <MoreHorizontal />
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                                {canEdit && (
+                                    <DropdownMenuItem
+                                        onSelect={() => setCreating(true)}
+                                    >
+                                        <ListPlus /> Create task from comment
+                                    </DropdownMenuItem>
+                                )}
+                                {mine && (
+                                    <>
+                                        <DropdownMenuItem
+                                            onSelect={() => setEditing(true)}
+                                        >
+                                            <Pencil /> Edit comment
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                            variant="destructive"
+                                            onSelect={() =>
+                                                confirm(
+                                                    'Delete this comment?',
+                                                ) &&
+                                                deleteComment(task, comment)
+                                            }
+                                        >
+                                            <Trash2 /> Delete comment
+                                        </DropdownMenuItem>
+                                    </>
+                                )}
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    )}
+                    {creating && (
+                        <CommentTaskDialog
+                            task={task}
+                            comment={comment}
+                            onClose={() => setCreating(false)}
+                        />
                     )}
                 </div>
                 {editing ? (
@@ -463,6 +535,48 @@ function CommentItem({ task, comment }: { task: Task; comment: Comment }) {
                         <CommentBody body={comment.body} />
                     </p>
                 )}
+                {comment.screenshot_count > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                        {Array.from(
+                            { length: comment.screenshot_count },
+                            (_, index) => {
+                                const url = screenshot.url({
+                                    project: task.project_id,
+                                    task: task.id,
+                                    comment: comment.id,
+                                    index,
+                                });
+                                return (
+                                    <a
+                                        key={index}
+                                        href={url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                    >
+                                        <img
+                                            loading="lazy"
+                                            className="max-h-32 max-w-full rounded-md border"
+                                            src={url}
+                                            alt={'Screenshot ' + (index + 1)}
+                                        />
+                                    </a>
+                                );
+                            },
+                        )}
+                    </div>
+                )}
+                {comment.linked_tasks.map((link) => (
+                    <Link
+                        key={link.id}
+                        className="mt-2 block truncate text-xs font-medium hover:underline"
+                        href={showProject.url(
+                            { project: project.id },
+                            { query: { task: link.id } },
+                        )}
+                    >
+                        ↳ {taskKey(project.key, link)} · {link.title}
+                    </Link>
+                ))}
             </div>
         </li>
     );
@@ -570,28 +684,142 @@ function CommentEditor({
     );
 }
 
+type CommentDraft = { body: string; mentions: Mention[]; internal: boolean };
+const emptyDraft: CommentDraft = { body: '', mentions: [], internal: false };
+
+function readDraft(key: string): CommentDraft {
+    try {
+        const draft = JSON.parse(sessionStorage.getItem(key) ?? 'null');
+        if (
+            typeof draft?.body === 'string' &&
+            typeof draft.internal === 'boolean' &&
+            Array.isArray(draft.mentions) &&
+            draft.mentions.every(
+                (item: Mention) =>
+                    typeof item?.id === 'number' &&
+                    typeof item.name === 'string',
+            )
+        ) {
+            return draft;
+        }
+    } catch {
+        // Storage may be unavailable or contain an older draft format.
+    }
+    return emptyDraft;
+}
+
+function writeDraft(key: string, draft: CommentDraft) {
+    try {
+        if (draft.body) {
+            sessionStorage.setItem(key, JSON.stringify(draft));
+        } else {
+            sessionStorage.removeItem(key);
+        }
+    } catch {
+        // Keep the form usable if browser storage is disabled or full.
+    }
+}
+
+function PastedImage({
+    file,
+    remove,
+    disabled,
+}: {
+    file: File;
+    remove: () => void;
+    disabled: boolean;
+}) {
+    const [url, setUrl] = useState('');
+    useEffect(() => {
+        const preview = URL.createObjectURL(file);
+        setUrl(preview);
+        return () => URL.revokeObjectURL(preview);
+    }, [file]);
+
+    return (
+        <div className="relative">
+            {url && (
+                <img
+                    src={url}
+                    alt={file.name}
+                    className="size-14 rounded border object-cover"
+                />
+            )}
+            <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="absolute -top-1 -right-1 size-5 rounded-full"
+                disabled={disabled}
+                onClick={remove}
+                aria-label="Remove screenshot"
+            >
+                <X className="size-3" />
+            </Button>
+        </div>
+    );
+}
+
 /** The comment box. Pinned to the bottom of the task panel. */
-export function CommentForm({ task }: { task: Task }) {
+export function CommentForm({
+    task,
+    imageDrafts,
+}: {
+    task: Task;
+    imageDrafts: React.RefObject<
+        Map<string, { files: File[]; internal: boolean }>
+    >;
+}) {
     const { canEdit, members } = useProject();
-    const [body, setBody] = useState('');
-    const [mentions, setMentions] = useState<Mention[]>([]);
-    const [internal, setInternal] = useState(false);
+    const { auth } = usePage().props;
+    // Never reopen a team member's internal draft in a client form.
+    const key = 'comment-draft:' + [auth.user.id, task.id, canEdit].join(':');
+    const [draft, setDraft] = useState(emptyDraft);
+    const [images, setImages] = useState<File[]>([]);
+    const [error, setError] = useState('');
+    const empty = !draft.body.trim() && !images.length;
+    const { body, mentions, internal } = draft;
     const [sending, setSending] = useState(false);
 
+    useEffect(() => {
+        const saved = readDraft(key);
+        const pasted = imageDrafts.current.get(key);
+        setDraft(pasted ? { ...saved, internal: pasted.internal } : saved);
+        setImages(pasted?.files ?? []);
+    }, [key, imageDrafts]);
+
+    const updateDraft = (next: CommentDraft, files = images) => {
+        setDraft(next);
+        writeDraft(key, next);
+        setImages(files);
+        if (files.length) {
+            imageDrafts.current.set(key, { files, internal: next.internal });
+        } else {
+            imageDrafts.current.delete(key);
+        }
+    };
+
     const submit = () => {
-        if (body.trim() === '' || sending) {
+        if (empty || sending) {
             return;
         }
 
+        setError('');
         setSending(true);
         addComment(
             task,
-            { body: toBody(body.trim(), mentions), is_internal: internal },
             {
+                body: toBody(body.trim(), mentions),
+                is_internal: internal,
+                ...(images.length ? { screenshots: images } : {}),
+            },
+            {
+                onError: (errors) =>
+                    setError(
+                        Object.values(errors)[0] ?? 'Could not send comment.',
+                    ),
                 onSuccess: () => {
-                    setBody('');
-                    setMentions([]);
-                    setInternal(false);
+                    updateDraft(emptyDraft, []);
                 },
                 onFinish: () => setSending(false),
             },
@@ -600,6 +828,38 @@ export function CommentForm({ task }: { task: Task }) {
 
     return (
         <form
+            onPaste={(event) => {
+                const pasted = Array.from(event.clipboardData.files).filter(
+                    (file) => file.type.startsWith('image/'),
+                );
+                if (!pasted.length || sending) return;
+                event.preventDefault();
+                if (
+                    pasted.some(
+                        (file) =>
+                            ![
+                                'image/png',
+                                'image/jpeg',
+                                'image/webp',
+                                'image/gif',
+                            ].includes(file.type),
+                    )
+                ) {
+                    toast.error('Paste a PNG, JPEG, WebP or GIF image.');
+                    return;
+                }
+                const next = [...images, ...pasted];
+                if (
+                    next.length > 5 ||
+                    next.reduce((bytes, file) => bytes + file.size, 0) >
+                        10 * 1024 * 1024
+                ) {
+                    toast.error('Add up to 5 screenshots totalling 10 MB.');
+                    return;
+                }
+                setError('');
+                updateDraft(draft, next);
+            }}
             className={cn(
                 'flex flex-col gap-2 rounded-md border p-2 focus-within:ring-2 focus-within:ring-ring',
                 internal &&
@@ -613,10 +873,10 @@ export function CommentForm({ task }: { task: Task }) {
             <MentionTextarea
                 value={body}
                 mentions={mentions}
-                onChange={(text, mentions) => {
-                    setBody(text);
-                    setMentions(mentions);
-                }}
+                disabled={sending}
+                onChange={(body, mentions) =>
+                    updateDraft({ body, mentions, internal })
+                }
                 members={mentionable(members, internal)}
                 onSubmit={submit}
                 rows={2}
@@ -624,16 +884,42 @@ export function CommentForm({ task }: { task: Task }) {
                 placeholder={
                     internal
                         ? 'Internal note — only your team can see this. Type @ to mention someone.'
-                        : 'Write a comment… Type @ to mention someone. (⌘/Ctrl + Enter to send)'
+                        : 'Write a comment, paste a screenshot or type @ to mention someone…'
                 }
             />
+            {images.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                    {images.map((image, index) => (
+                        <PastedImage
+                            key={index}
+                            file={image}
+                            disabled={sending}
+                            remove={() =>
+                                updateDraft(
+                                    draft,
+                                    images.filter((_, i) => i !== index),
+                                )
+                            }
+                        />
+                    ))}
+                </div>
+            )}
+            {error && (
+                <p role="alert" className="text-xs text-destructive">
+                    {error}
+                </p>
+            )}
             <div className="flex items-center gap-3">
                 {canEdit && (
                     <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
                         <Checkbox
                             checked={internal}
+                            disabled={sending}
                             onCheckedChange={(checked) =>
-                                setInternal(checked === true)
+                                updateDraft({
+                                    ...draft,
+                                    internal: checked === true,
+                                })
                             }
                         />
                         <Lock className="size-3" /> Internal note
@@ -643,7 +929,7 @@ export function CommentForm({ task }: { task: Task }) {
                     type="submit"
                     size="sm"
                     className="ml-auto"
-                    disabled={body.trim() === '' || sending}
+                    disabled={empty || sending}
                 >
                     {internal ? 'Add note' : 'Comment'}
                 </Button>

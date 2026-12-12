@@ -1,6 +1,8 @@
 import {
     ArrowDownToLine,
     Check,
+    Copy,
+    ClipboardCheck,
     GitBranch,
     Hash,
     Inbox,
@@ -9,12 +11,12 @@ import {
     Paperclip,
     Plus,
     Trash2,
-    X,
 } from 'lucide-react';
-import { usePage } from '@inertiajs/react';
-import { Fragment, useRef, useState } from 'react';
+import { Link, usePage } from '@inertiajs/react';
+import { Fragment, lazy, Suspense, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { CustomFieldInput } from '@/components/custom-fields/custom-field-input';
+import { DuplicateDialog } from '@/components/projects/duplicate-dialog';
 import { useProject } from '@/components/projects/project-context';
 import {
     AssigneePicker,
@@ -23,6 +25,7 @@ import {
     PriorityPicker,
     StatusPicker,
 } from '@/components/tasks/pickers';
+import { DeclineRequest } from '@/components/tasks/requests-inbox';
 import { TagPicker } from '@/components/tasks/tag-picker';
 import {
     TaskAttachments,
@@ -56,6 +59,7 @@ import {
     branchName,
     deleteTask,
     formatDateTime,
+    formatDue,
     taskKey,
     updateTask,
 } from '@/lib/tasks';
@@ -69,10 +73,16 @@ import type {
     Subtask,
     Task,
     TaskDependency,
+    TaskApproval,
+    SourceComment,
 } from '@/types';
+
+const ApprovalPanel = lazy(() => import('@/components/tasks/approval-panel'));
 
 /** The open task's extra data, loaded from the server alongside ?task=. */
 export type TaskDetailsData = {
+    approval?: TaskApproval | null;
+    sourceComment?: SourceComment | null;
     comments: Comment[];
     subtasks: Subtask[];
     attachments: Attachment[];
@@ -97,12 +107,18 @@ export function TaskSheet({
     loading?: boolean;
     onClose: () => void;
 }) {
+    // Files stay in this project page's memory while a task is closed.
+    const imageDrafts = useRef(
+        new Map<string, { files: File[]; internal: boolean }>(),
+    );
+
     return (
         <Sheet open={!!task} onOpenChange={(open) => !open && onClose()}>
             <SheetContent className="w-full gap-0 overflow-hidden sm:max-w-xl">
                 {task && (
                     <TaskDetails
                         key={task.id}
+                        imageDrafts={imageDrafts}
                         task={task}
                         tasks={tasks}
                         dependencies={dependencies}
@@ -122,6 +138,7 @@ export function TaskSheet({
  * row at the end of the body is where empty ones start.
  */
 function TaskDetails({
+    imageDrafts,
     task,
     tasks,
     dependencies,
@@ -131,6 +148,9 @@ function TaskDetails({
 }: {
     task: Task;
     tasks: Task[];
+    imageDrafts: React.RefObject<
+        Map<string, { files: File[]; internal: boolean }>
+    >;
     dependencies: TaskDependency[];
     details: TaskDetailsData;
     loading: boolean;
@@ -140,6 +160,18 @@ function TaskDetails({
     const features = usePage().props.currentTeam?.features;
     const ganttEnabled = !!features?.gantt;
     const githubEnabled = !!features?.github;
+    const approvalsEnabled =
+        !!features?.approvals &&
+        !task.needs_triage &&
+        !project.hidden_from_clients;
+    const [requesting, setRequesting] = useState(false);
+    const [duplicating, setDuplicating] = useState(false);
+    const source = details.sourceComment;
+    const clientFields = customFields.filter(
+        (field) =>
+            task.custom_fields[field.id] != null &&
+            task.custom_fields[field.id] !== '',
+    );
     const [, copy] = useClipboard();
     const upload = useAttachmentUpload(task);
     const [addingSubtask, setAddingSubtask] = useState(false);
@@ -271,6 +303,21 @@ function TaskDetails({
                     {canEdit && !task.needs_triage && (
                         <>
                             <DropdownMenuSeparator />
+                            {approvalsEnabled &&
+                                !loading &&
+                                details.approval?.state !== 'pending' && (
+                                    <DropdownMenuItem
+                                        onSelect={() => setRequesting(true)}
+                                    >
+                                        <ClipboardCheck /> Request approval
+                                    </DropdownMenuItem>
+                                )}
+                            <DropdownMenuItem
+                                onSelect={() => setDuplicating(true)}
+                            >
+                                <Copy /> Duplicate task
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
                             <DropdownMenuItem
                                 variant="destructive"
                                 onSelect={() =>
@@ -283,6 +330,13 @@ function TaskDetails({
                     )}
                 </DropdownMenuContent>
             </DropdownMenu>
+            {duplicating && (
+                <DuplicateDialog
+                    project={project}
+                    task={task}
+                    onClose={() => setDuplicating(false)}
+                />
+            )}
 
             <div
                 className={cn(
@@ -295,10 +349,22 @@ function TaskDetails({
                 {task.needs_triage && (
                     <div className="flex flex-wrap items-center gap-3 border-b bg-amber-50 px-4 py-3 text-sm dark:bg-amber-500/10">
                         <Inbox className="size-4 text-amber-600" />
-                        <span className="flex-1">
-                            {canEdit
-                                ? `Client request from ${task.created_by?.name ?? 'a client'} — not on the project yet.`
-                                : 'Awaiting review by the team.'}
+                        <span className="min-w-0 flex-1 wrap-anywhere">
+                            {task.declined_at ? (
+                                <>
+                                    Request declined{' '}
+                                    {formatDateTime(task.declined_at)}
+                                    {task.decline_reason && (
+                                        <span className="mt-1 block whitespace-pre-wrap">
+                                            {task.decline_reason}
+                                        </span>
+                                    )}
+                                </>
+                            ) : canEdit ? (
+                                `Client request from ${task.created_by?.name ?? 'a client'} — not on the project yet.`
+                            ) : (
+                                'Awaiting review by the team.'
+                            )}
                         </span>
                         {canEdit && (
                             <div className="flex gap-2">
@@ -308,102 +374,173 @@ function TaskDetails({
                                 >
                                     <Check /> Accept
                                 </Button>
-                                <Button
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => remove('Request declined')}
-                                >
-                                    <X /> Decline
-                                </Button>
+                                {!task.declined_at && (
+                                    <DeclineRequest task={task} />
+                                )}
                             </div>
                         )}
                     </div>
                 )}
 
-                <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5 px-4 py-3 text-sm">
-                    <dt className="text-muted-foreground">Status</dt>
-                    <dd>
-                        <StatusPicker task={task} />
-                    </dd>
+                {source && (
+                    <Link
+                        className="border-b px-4 py-2 text-xs text-muted-foreground hover:underline"
+                        href={showProject.url(
+                            { project: project.id },
+                            {
+                                query: {
+                                    task: source.task_id,
+                                    comment: source.id,
+                                },
+                            },
+                        )}
+                    >
+                        From{' '}
+                        {source.author
+                            ? source.author + '’s comment'
+                            : 'original comment'}{' '}
+                        ↗
+                    </Link>
+                )}
+                {approvalsEnabled && (requesting || details.approval) && (
+                    <Suspense fallback={null}>
+                        <ApprovalPanel
+                            key={details.approval?.id ?? 'new'}
+                            task={task}
+                            approval={details.approval}
+                            requesting={requesting}
+                            onClose={() => setRequesting(false)}
+                        />
+                    </Suspense>
+                )}
+                {!canEdit ? (
+                    !task.needs_triage && (
+                        <div className="space-y-2 px-4 py-3 text-sm">
+                            <div className="flex flex-wrap items-center gap-3">
+                                <StatusPicker task={task} />
+                                {task.due_date && (
+                                    <span className="text-muted-foreground">
+                                        Due {formatDue(task.due_date)}
+                                    </span>
+                                )}
+                                {task.assignee_id && (
+                                    <AssigneePicker task={task} showName />
+                                )}
+                            </div>
+                            {clientFields.map((field) => (
+                                <div
+                                    key={field.id}
+                                    className="flex items-center gap-3"
+                                >
+                                    <span className="text-muted-foreground">
+                                        {field.name}
+                                    </span>
+                                    <CustomFieldInput
+                                        task={task}
+                                        field={field}
+                                    />
+                                </div>
+                            ))}
+                        </div>
+                    )
+                ) : (
+                    <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5 px-4 py-3 text-sm">
+                        <dt className="text-muted-foreground">Status</dt>
+                        <dd>
+                            <StatusPicker task={task} />
+                        </dd>
 
-                    <dt className="text-muted-foreground">Assignee</dt>
-                    <dd>
-                        <AssigneePicker task={task} showName />
-                    </dd>
+                        <dt className="text-muted-foreground">Assignee</dt>
+                        <dd>
+                            <AssigneePicker task={task} showName />
+                        </dd>
 
-                    <dt className="text-muted-foreground">Priority</dt>
-                    <dd>
-                        <PriorityPicker task={task} showLabel />
-                    </dd>
+                        <dt className="text-muted-foreground">Priority</dt>
+                        <dd>
+                            <PriorityPicker task={task} showLabel />
+                        </dd>
 
-                    <dt className="text-muted-foreground">Due date</dt>
-                    <dd>
-                        <DueDatePicker task={task} placeholder="Empty" />
-                    </dd>
+                        <dt className="text-muted-foreground">Due date</dt>
+                        <dd>
+                            <DueDatePicker task={task} placeholder="Empty" />
+                        </dd>
 
-                    <dt className="self-start pt-0.5 text-muted-foreground">
-                        Tags
-                    </dt>
-                    <dd className="min-w-0">
-                        <TagPicker task={task} />
-                    </dd>
+                        <dt className="self-start pt-0.5 text-muted-foreground">
+                            Tags
+                        </dt>
+                        <dd className="min-w-0">
+                            <TagPicker task={task} />
+                        </dd>
 
-                    {ganttEnabled && (
-                        <>
-                            <dt className="text-muted-foreground">
-                                Start date
-                            </dt>
-                            <dd>
-                                <DueDateButton
-                                    date={task.start_date}
-                                    overdue={false}
-                                    label="Start date"
-                                    placeholder="Empty"
-                                    onChange={(date) =>
-                                        updateTask(task, { start_date: date })
-                                    }
-                                />
-                            </dd>
+                        {ganttEnabled && (
+                            <>
+                                <dt className="text-muted-foreground">
+                                    Start date
+                                </dt>
+                                <dd>
+                                    <DueDateButton
+                                        date={task.start_date}
+                                        overdue={false}
+                                        label="Start date"
+                                        placeholder="Empty"
+                                        onChange={(date) =>
+                                            updateTask(task, {
+                                                start_date: date,
+                                            })
+                                        }
+                                    />
+                                </dd>
 
-                            <dt className="text-muted-foreground">Milestone</dt>
-                            <dd>
-                                <Checkbox
-                                    aria-label="Milestone"
-                                    checked={task.is_milestone}
-                                    disabled={!canEdit}
-                                    onCheckedChange={(checked) =>
-                                        updateTask(task, {
-                                            is_milestone: checked === true,
-                                        })
-                                    }
-                                />
-                            </dd>
+                                <dt className="text-muted-foreground">
+                                    Milestone
+                                </dt>
+                                <dd>
+                                    <Checkbox
+                                        aria-label="Milestone"
+                                        checked={task.is_milestone}
+                                        disabled={!canEdit}
+                                        onCheckedChange={(checked) =>
+                                            updateTask(task, {
+                                                is_milestone: checked === true,
+                                            })
+                                        }
+                                    />
+                                </dd>
 
-                            <dt className="text-muted-foreground">Progress</dt>
-                            <dd>
-                                <ProgressInput task={task} />
-                            </dd>
-                        </>
-                    )}
+                                <dt className="text-muted-foreground">
+                                    Progress
+                                </dt>
+                                <dd>
+                                    <ProgressInput task={task} />
+                                </dd>
+                            </>
+                        )}
 
-                    {customFields.map((field) => (
-                        <Fragment key={field.id}>
-                            <dt
-                                className="truncate text-muted-foreground"
-                                title={field.name}
-                            >
-                                {field.name}
-                            </dt>
-                            <dd className="min-w-0">
-                                <CustomFieldInput task={task} field={field} />
-                            </dd>
-                        </Fragment>
-                    ))}
-                </dl>
+                        {customFields.map((field) => (
+                            <Fragment key={field.id}>
+                                <dt
+                                    className="truncate text-muted-foreground"
+                                    title={field.name}
+                                >
+                                    {field.name}
+                                </dt>
+                                <dd className="min-w-0">
+                                    <CustomFieldInput
+                                        task={task}
+                                        field={field}
+                                    />
+                                </dd>
+                            </Fragment>
+                        ))}
+                    </dl>
+                )}
 
-                <Description task={task} />
+                {(canEdit ||
+                    (task.description && task.description !== task.title)) && (
+                    <Description task={task} />
+                )}
 
-                {showDependencies && (
+                {canEdit && showDependencies && (
                     <TaskDependencies
                         task={task}
                         tasks={tasks}
@@ -412,7 +549,7 @@ function TaskDetails({
                     />
                 )}
 
-                {githubEnabled && details.githubLinks.length > 0 && (
+                {canEdit && githubEnabled && details.githubLinks.length > 0 && (
                     <TaskGitHubLinks links={details.githubLinks} />
                 )}
 
@@ -477,7 +614,7 @@ function TaskDetails({
             </div>
 
             <div className="border-t bg-background p-3">
-                <CommentForm task={task} />
+                <CommentForm task={task} imageDrafts={imageDrafts} />
             </div>
         </>
     );

@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Enums\TeamRole;
+use App\Models\Project;
+use App\Models\Task;
 use App\Models\Team;
 use App\Models\TeamInvitation;
 use App\Models\User;
@@ -13,6 +15,36 @@ use Tests\TestCase;
 class DashboardTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_all_assignments_and_local_due_counts_include_tasks_after_the_first_page(): void
+    {
+        $user = User::factory()->create();
+        $team = $user->currentTeam;
+        $project = Project::factory()->for($team)->create();
+        $today = today('UTC')->toDateString();
+        Task::factory(50)->for($project)->create(['assignee_id' => $user->id, 'due_date' => today('UTC')->subDay()]);
+        $task = Task::factory()->for($project)->create(['assignee_id' => $user->id, 'due_date' => $today]);
+        Task::factory()->for($project)->create(['due_date' => $today]);
+
+        $this->actingAs($user)->get(route('dashboard', $team))
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('myTasks', 50)
+                ->where('myTaskStats.total', 51)
+                ->where('myTaskStats.lastPage', 2)
+                ->where('myTaskStats.dueCounts.'.$today, 1));
+
+        $this->get(route('dashboard', [$team, 'page' => 2]))
+            ->assertInertia(fn (Assert $page) => $page->has('myTasks', 1)->where('myTasks.0.id', $task->id));
+
+        $this->get(route('dashboard', [$team, 'due' => $today, 'page' => 2]))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('myTaskStats.page', 1)
+                ->where('myTaskStats.total', 51)
+                ->has('myTasks', 1)->where('myTasks.0.id', $task->id));
+
+        $this->get(route('dashboard', [$team, 'due' => today('UTC')->addDay()->toDateString()]))
+            ->assertInertia(fn (Assert $page) => $page->has('myTasks', 0)->where('myTaskStats.total', 51));
+    }
 
     public function test_guests_are_redirected_to_the_login_page()
     {
