@@ -1,5 +1,11 @@
 import { Link, usePage } from '@inertiajs/react';
-import { ChartGantt, LayoutGrid, Sparkles, Trash2 } from 'lucide-react';
+import {
+    Activity,
+    ChartGantt,
+    LayoutGrid,
+    Sparkles,
+    Trash2,
+} from 'lucide-react';
 import AppLogo from '@/components/app-logo';
 import { SearchButton } from '@/components/command-palette';
 import { NavMain } from '@/components/nav-main';
@@ -16,7 +22,7 @@ import {
     SidebarMenuButton,
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
-import { ask, dashboard, timeline } from '@/routes';
+import { activity, ask, dashboard, timeline } from '@/routes';
 import { index as trashIndex } from '@/routes/trash';
 import type { NavItem } from '@/types';
 
@@ -51,6 +57,16 @@ export function AppSidebar() {
                       title: 'Timeline',
                       href: timeline(currentTeam.slug),
                       icon: ChartGantt,
+                  },
+              ]
+            : []),
+        // Includes internal notes, so it's for the team only.
+        ...(currentTeam && currentTeam.role !== 'client'
+            ? [
+                  {
+                      title: 'Activity',
+                      href: activity(currentTeam.slug),
+                      icon: Activity,
                   },
               ]
             : []),

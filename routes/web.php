@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\ActivityController;
 use App\Http\Controllers\AskController;
 use App\Http\Controllers\AvatarController;
 use App\Http\Controllers\DashboardController;
@@ -38,6 +39,7 @@ Route::prefix('{current_team}')
     ->group(function () {
         Route::get('dashboard', DashboardController::class)->name('dashboard');
         Route::get('search', SearchController::class)->middleware('throttle:60,1')->name('search');
+        Route::get('activity', ActivityController::class)->name('activity');
         Route::get('timeline', TimelineController::class)->name('timeline');
         Route::get('ask', [AskController::class, 'show'])->name('ask');
         Route::post('ask', [AskController::class, 'answer'])->middleware('throttle:20,1')->name('ask.answer');
