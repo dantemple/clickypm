@@ -9,6 +9,7 @@ use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\Projects\ApprovalController;
 use App\Http\Controllers\Projects\ArchivedProjectController;
 use App\Http\Controllers\Projects\AttachmentController;
+use App\Http\Controllers\Projects\BulkTaskController;
 use App\Http\Controllers\Projects\CommentController;
 use App\Http\Controllers\Projects\DependencyController;
 use App\Http\Controllers\Projects\ProjectController;
@@ -71,6 +72,10 @@ Route::prefix('{current_team}')
         Route::delete('projects/{project}/views/{view}', [ProjectViewController::class, 'destroy'])->name('projects.views.destroy');
 
         Route::post('projects/{project}/tasks', [TaskController::class, 'store'])->name('projects.tasks.store');
+        // Several tasks at once, listed by id in the request.
+        Route::patch('projects/{project}/tasks', [BulkTaskController::class, 'update'])->name('projects.tasks.bulk.update');
+        Route::delete('projects/{project}/tasks', [BulkTaskController::class, 'destroy'])->name('projects.tasks.bulk.destroy');
+        Route::post('projects/{project}/tasks/restore', [BulkTaskController::class, 'restore'])->name('projects.tasks.bulk.restore');
         Route::patch('projects/{project}/tasks/{task}', [TaskController::class, 'update'])->name('projects.tasks.update');
         Route::delete('projects/{project}/tasks/{task}', [TaskController::class, 'destroy'])->name('projects.tasks.destroy');
         Route::post('projects/{project}/tasks/{task}/duplicate', [TaskController::class, 'duplicate'])->name('projects.tasks.duplicate');

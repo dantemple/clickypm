@@ -42,6 +42,8 @@ import { ProjectSettingsDialog } from '@/components/projects/project-settings-di
 import { StatusesDialog } from '@/components/projects/statuses-dialog';
 import { TagsDialog } from '@/components/projects/tags-dialog';
 import { ViewTabs } from '@/components/projects/view-tabs';
+import { BulkActionBar } from '@/components/tasks/bulk-action-bar';
+import { TaskSelectionProvider } from '@/components/tasks/task-selection';
 import { RequestsInbox } from '@/components/tasks/requests-inbox';
 import { GitHubDialog } from '@/components/projects/github-dialog';
 import { TaskSheet } from '@/components/tasks/task-sheet';
@@ -654,98 +656,108 @@ export default function ProjectShow({
                     </Button>
                 </div>
 
-                <div className="min-h-0 flex-1 overflow-y-auto">
-                    <RequestsInbox
-                        requests={visibleRequests}
-                        searching={searching}
-                    />
-                    {noTasksYet && (
-                        <EmptyState
-                            icon={ListPlus}
-                            className="m-4"
-                            title="No tasks yet"
-                            description={
-                                canEdit
-                                    ? 'Break the work down into tasks, then assign them and set due dates.'
-                                    : 'Ask the team for something and it will appear here once they accept it.'
-                            }
-                        >
-                            <Button onClick={() => setNewTaskOpen(true)}>
-                                <Plus />{' '}
-                                {canEdit
-                                    ? 'Create your first task'
-                                    : 'Request a task'}
-                            </Button>
-                        </EmptyState>
-                    )}
-                    {nothingFound && (
-                        <EmptyState
-                            icon={SearchX}
-                            className="m-4"
-                            title={
-                                searching
-                                    ? `No tasks or requests match “${search.trim()}”`
-                                    : 'No tasks match these filters'
-                            }
-                            description={
-                                !settings.show_closed
-                                    ? 'Closed tasks are hidden, so it may be among those.'
-                                    : searching && filterCount > 0
-                                      ? 'The filters on this view are narrowing the search too.'
-                                      : searching
-                                        ? 'Try a different word or a task key.'
-                                        : 'Loosen or clear the filters to see more.'
-                            }
-                        >
-                            <div className="flex flex-wrap justify-center gap-2">
-                                {searching && (
-                                    <Button
-                                        variant="outline"
-                                        onClick={() => setSearch('')}
-                                    >
-                                        Clear search
-                                    </Button>
-                                )}
-                                {filterCount > 0 && (
-                                    <Button
-                                        variant="outline"
-                                        onClick={() =>
-                                            changeSettings({ filters: {} })
-                                        }
-                                    >
-                                        Clear filters
-                                    </Button>
-                                )}
-                            </div>
-                        </EmptyState>
-                    )}
-                    {view.type === 'list' && showViewContent && (
-                        <ListView tasks={visibleTasks} settings={settings} />
-                    )}
-                    {view.type === 'board' && showViewContent && (
-                        <BoardView tasks={visibleTasks} settings={settings} />
-                    )}
-                    {view.type === 'table' && showViewContent && (
-                        <TableView
-                            tasks={visibleTasks}
-                            settings={settings}
-                            onSettingsChange={changeSettings}
+                <TaskSelectionProvider key={view.id} tasks={visibleTasks}>
+                    <div className="min-h-0 flex-1 overflow-y-auto">
+                        <RequestsInbox
+                            requests={visibleRequests}
+                            searching={searching}
                         />
-                    )}
-                    {view.type === 'gantt' &&
-                        showViewContent &&
-                        (mounted ? (
-                            <Suspense fallback={<LoadingView />}>
-                                <GanttView
-                                    tasks={visibleTasks}
-                                    dependencies={dependencies}
-                                    settings={settings}
-                                />
-                            </Suspense>
-                        ) : (
-                            <LoadingView />
-                        ))}
-                </div>
+                        {noTasksYet && (
+                            <EmptyState
+                                icon={ListPlus}
+                                className="m-4"
+                                title="No tasks yet"
+                                description={
+                                    canEdit
+                                        ? 'Break the work down into tasks, then assign them and set due dates.'
+                                        : 'Ask the team for something and it will appear here once they accept it.'
+                                }
+                            >
+                                <Button onClick={() => setNewTaskOpen(true)}>
+                                    <Plus />{' '}
+                                    {canEdit
+                                        ? 'Create your first task'
+                                        : 'Request a task'}
+                                </Button>
+                            </EmptyState>
+                        )}
+                        {nothingFound && (
+                            <EmptyState
+                                icon={SearchX}
+                                className="m-4"
+                                title={
+                                    searching
+                                        ? `No tasks or requests match “${search.trim()}”`
+                                        : 'No tasks match these filters'
+                                }
+                                description={
+                                    !settings.show_closed
+                                        ? 'Closed tasks are hidden, so it may be among those.'
+                                        : searching && filterCount > 0
+                                          ? 'The filters on this view are narrowing the search too.'
+                                          : searching
+                                            ? 'Try a different word or a task key.'
+                                            : 'Loosen or clear the filters to see more.'
+                                }
+                            >
+                                <div className="flex flex-wrap justify-center gap-2">
+                                    {searching && (
+                                        <Button
+                                            variant="outline"
+                                            onClick={() => setSearch('')}
+                                        >
+                                            Clear search
+                                        </Button>
+                                    )}
+                                    {filterCount > 0 && (
+                                        <Button
+                                            variant="outline"
+                                            onClick={() =>
+                                                changeSettings({ filters: {} })
+                                            }
+                                        >
+                                            Clear filters
+                                        </Button>
+                                    )}
+                                </div>
+                            </EmptyState>
+                        )}
+                        {view.type === 'list' && showViewContent && (
+                            <ListView
+                                tasks={visibleTasks}
+                                settings={settings}
+                            />
+                        )}
+                        {view.type === 'table' && showViewContent && (
+                            <TableView
+                                tasks={visibleTasks}
+                                settings={settings}
+                                onSettingsChange={changeSettings}
+                            />
+                        )}
+                        {view.type === 'board' && showViewContent && (
+                            <BoardView
+                                tasks={visibleTasks}
+                                settings={settings}
+                            />
+                        )}
+                        {view.type === 'gantt' &&
+                            showViewContent &&
+                            (mounted ? (
+                                <Suspense fallback={<LoadingView />}>
+                                    <GanttView
+                                        tasks={visibleTasks}
+                                        dependencies={dependencies}
+                                        settings={settings}
+                                    />
+                                </Suspense>
+                            ) : (
+                                <LoadingView />
+                            ))}
+                    </div>
+                    {/* Outside the scroll container, so it can stick to the window. */}
+                    <BulkActionBar />
+                </TaskSelectionProvider>
             </div>
 
             <TaskSheet

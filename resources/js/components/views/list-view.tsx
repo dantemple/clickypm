@@ -16,6 +16,11 @@ import { useState } from 'react';
 import { useProject } from '@/components/projects/project-context';
 import { AddTaskRow } from '@/components/tasks/add-task-row';
 import { TagList } from '@/components/tasks/tag-badge';
+import {
+    SelectTaskCheckbox,
+    SelectTasksCheckbox,
+    useTaskSelection,
+} from '@/components/tasks/task-selection';
 import { TaskBadges } from '@/components/tasks/task-badges';
 import {
     AssigneePicker,
@@ -160,10 +165,16 @@ function ListGroup({
                         className={cn(
                             ROW_GRID,
                             rowPadding(draggable),
-                            'border-b bg-muted/40 py-1.5 text-xs font-medium text-muted-foreground',
+                            'group border-b bg-muted/40 py-1.5 text-xs font-medium text-muted-foreground',
                         )}
                     >
-                        <span>Name</span>
+                        <span className="flex items-center gap-2">
+                            <SelectTasksCheckbox
+                                tasks={group.tasks}
+                                label="Select every task in this group"
+                            />
+                            Name
+                        </span>
                         <span>Assignee</span>
                         <span>Due date</span>
                         <span className="hidden sm:block">Priority</span>
@@ -255,6 +266,7 @@ function ListRow({
     const { project, openTask } = useProject();
     const titleClasses = useTitleClasses(task, { sweep: true });
     const flash = useLiveFlash(task.id);
+    const { isSelected } = useTaskSelection();
 
     return (
         <div
@@ -266,6 +278,7 @@ function ListRow({
                 ROW_GRID,
                 rowPadding(draggable),
                 'group relative cursor-pointer border-b py-1.5 text-sm hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none',
+                isSelected(task) && 'bg-primary/5 hover:bg-primary/10',
                 flash && 'live-flash',
                 className,
             )}
@@ -278,6 +291,7 @@ function ListRow({
         >
             {handle}
             <div className="flex min-w-0 items-center gap-2">
+                <SelectTaskCheckbox task={task} />
                 <StatusToggle task={task} />
                 <span className="hidden shrink-0 font-mono text-xs text-muted-foreground sm:inline">
                     {taskKey(project.key, task)}

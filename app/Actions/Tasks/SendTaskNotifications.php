@@ -14,6 +14,8 @@ use App\Notifications\Tasks\CommentMentioned;
 use App\Notifications\Tasks\CommentPosted;
 use App\Notifications\Tasks\TaskAssigned;
 use App\Notifications\Tasks\TaskNotification;
+use App\Notifications\Tasks\TasksAssigned;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Notification;
 
@@ -40,6 +42,23 @@ class SendTaskNotifications
         }
 
         $this->send(collect([$task->assignee]), $task, $actor, new TaskAssigned($task, $actor));
+    }
+
+    /**
+     * Tell someone several of a project's tasks have just been assigned to
+     * them: one message, however many there are.
+     *
+     * @param  EloquentCollection<int, Task>  $tasks  All with the same assignee.
+     */
+    public function tasksAssigned(EloquentCollection $tasks, ?User $actor): void
+    {
+        $task = $tasks->first();
+
+        if ($tasks->count() > 1 && $task?->assignee) {
+            $this->send(collect([$task->assignee]), $task, $actor, new TasksAssigned($tasks, $actor));
+        } elseif ($task) {
+            $this->taskAssigned($task, $actor);
+        }
     }
 
     /**
