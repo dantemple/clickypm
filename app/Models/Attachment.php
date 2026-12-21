@@ -3,15 +3,14 @@
 namespace App\Models;
 
 use App\Concerns\SendsLiveUpdates;
+use App\Concerns\ServesStoredFile;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use RuntimeException;
-use Symfony\Component\HttpFoundation\HeaderUtils;
 
 /**
  * A file attached to a task. Files live on a private disk and are only
@@ -33,7 +32,7 @@ use Symfony\Component\HttpFoundation\HeaderUtils;
 #[Fillable(['user_id', 'disk', 'path', 'name', 'mime_type', 'size'])]
 class Attachment extends Model
 {
-    use SendsLiveUpdates;
+    use SendsLiveUpdates, ServesStoredFile;
 
     /**
      * Largest file accepted, in kilobytes. Keep below PHP's upload_max_filesize.
@@ -102,29 +101,6 @@ class Attachment extends Model
     }
 
     /**
-     * Whether to hand the file out via a short-lived signed link straight
-     * from the storage service, rather than streaming it through the app.
-     */
-    public function usesSignedUrls(): bool
-    {
-        return config("filesystems.disks.{$this->disk}.driver") === 's3';
-    }
-
-    /**
-     * A signed link to the file, valid for a few minutes, that the storage
-     * service serves with the right name and disposition.
-     */
-    public function signedUrl(bool $inline = false): string
-    {
-        $fallback = str_replace(['/', '\\', '%'], '-', Str::ascii($this->name));
-
-        return Storage::disk($this->disk)->temporaryUrl($this->path, now()->addMinutes(5), [
-            'ResponseContentType' => $inline ? $this->mime_type : 'application/octet-stream',
-            'ResponseContentDisposition' => HeaderUtils::makeDisposition($inline ? 'inline' : 'attachment', $this->name, $fallback),
-        ]);
-    }
-
-    /**
      * Get the task the file is attached to.
      *
      * @return BelongsTo<Task, $this>
@@ -142,14 +118,6 @@ class Attachment extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
-    }
-
-    /**
-     * Whether the file can be shown inline as an image.
-     */
-    public function isPreviewable(): bool
-    {
-        return in_array($this->mime_type, self::PREVIEWABLE_TYPES, true);
     }
 
     /**

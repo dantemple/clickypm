@@ -42,6 +42,7 @@ import { ProjectSettingsDialog } from '@/components/projects/project-settings-di
 import { StatusesDialog } from '@/components/projects/statuses-dialog';
 import { TagsDialog } from '@/components/projects/tags-dialog';
 import { ViewTabs } from '@/components/projects/view-tabs';
+import { DocumentsView } from '@/components/views/documents-view';
 import { BulkActionBar } from '@/components/tasks/bulk-action-bar';
 import { TaskSelectionProvider } from '@/components/tasks/task-selection';
 import { RequestsInbox } from '@/components/tasks/requests-inbox';
@@ -92,6 +93,7 @@ import type {
     Member,
     PriorityOption,
     Project,
+    ProjectFile,
     ProjectGitHubSettings,
     ProjectView,
     Status,
@@ -126,6 +128,8 @@ type Props = {
     sourceComment: SourceComment | null;
     subtasks: Subtask[];
     attachments: Attachment[];
+    /** Every file in the project; only sent for the Documents view. */
+    documents: ProjectFile[];
     activity: Activity[];
     members: Member[];
     priorities: PriorityOption[];
@@ -172,6 +176,7 @@ export default function ProjectShow({
     comments,
     subtasks,
     attachments,
+    documents,
     activity,
     dependencies,
     members,
@@ -328,12 +333,15 @@ export default function ProjectShow({
 
     // The open task lives in the URL (?task=) so it can be linked to, and so
     // the server sends that task's comments along with every page refresh.
-    const selectTask = (taskId: number | null) => {
+    // Adding ?comment= points out one of its comments.
+    const selectTask = (taskId: number | null, commentId?: number) => {
         setSelectedTaskId(taskId);
         router.get(
             showView.url(
                 { project: project.id, view: view.id },
-                taskId ? { query: { task: taskId } } : undefined,
+                taskId
+                    ? { query: { task: taskId, comment: commentId } }
+                    : undefined,
             ),
             {},
             {
@@ -483,284 +491,339 @@ export default function ProjectShow({
                     canEdit={canEdit}
                 />
 
-                <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
-                    <div className="relative">
-                        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-                        <Input
-                            type="search"
-                            value={search}
-                            placeholder="Search tasks and requests"
-                            className="h-8 w-48 pl-8 sm:w-60"
-                            onChange={(event) => setSearch(event.target.value)}
-                        />
-                    </div>
-
-                    {(view.type === 'list' || view.type === 'table') && (
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                <Button variant="outline" size="sm">
-                                    <Layers /> Group: {GROUP_LABELS[groupBy]}
-                                </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="start">
-                                <DropdownMenuLabel className="text-xs text-muted-foreground">
-                                    Group by
-                                </DropdownMenuLabel>
-                                <DropdownMenuRadioGroup
-                                    value={groupBy}
-                                    onValueChange={(value) =>
-                                        changeSettings({
-                                            group_by: value as GroupBy,
-                                        })
+                {view.type === 'documents' ? (
+                    <DocumentsView
+                        key={view.id}
+                        files={documents}
+                        maxUploadMegabytes={maxUploadMegabytes}
+                        onOpenTask={selectTask}
+                    />
+                ) : (
+                    <>
+                        <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
+                            <div className="relative">
+                                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+                                <Input
+                                    type="search"
+                                    value={search}
+                                    placeholder="Search tasks and requests"
+                                    className="h-8 w-48 pl-8 sm:w-60"
+                                    onChange={(event) =>
+                                        setSearch(event.target.value)
                                     }
-                                >
-                                    {(Object.keys(GROUP_LABELS) as GroupBy[])
-                                        // A list is always grouped.
-                                        .filter(
-                                            (key) =>
-                                                key !== 'none' ||
-                                                view.type === 'table',
-                                        )
-                                        .map((key) => (
-                                            <DropdownMenuRadioItem
-                                                key={key}
-                                                value={key}
-                                            >
-                                                {GROUP_LABELS[key]}
-                                            </DropdownMenuRadioItem>
-                                        ))}
-                                </DropdownMenuRadioGroup>
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-                    )}
+                                />
+                            </div>
 
-                    {view.type === 'table' && (
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                <Button variant="outline" size="sm">
-                                    <Columns3 /> Columns
-                                </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="start">
-                                <DropdownMenuLabel className="text-xs text-muted-foreground">
-                                    Show columns
-                                </DropdownMenuLabel>
-                                {tableColumns(customFields).map((column) => {
-                                    // Drop columns for fields the project
-                                    // no longer uses, so the save validates.
-                                    const columns = (
-                                        settings.columns ?? []
-                                    ).filter((c) =>
-                                        tableColumns(customFields).includes(c),
-                                    );
-
-                                    return (
-                                        <DropdownMenuCheckboxItem
-                                            key={column}
-                                            checked={columns.includes(column)}
-                                            onSelect={(event) =>
-                                                event.preventDefault()
-                                            }
-                                            onCheckedChange={(checked) =>
+                            {(view.type === 'list' ||
+                                view.type === 'table') && (
+                                <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                        <Button variant="outline" size="sm">
+                                            <Layers /> Group:{' '}
+                                            {GROUP_LABELS[groupBy]}
+                                        </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="start">
+                                        <DropdownMenuLabel className="text-xs text-muted-foreground">
+                                            Group by
+                                        </DropdownMenuLabel>
+                                        <DropdownMenuRadioGroup
+                                            value={groupBy}
+                                            onValueChange={(value) =>
                                                 changeSettings({
-                                                    columns: checked
-                                                        ? [...columns, column]
-                                                        : columns.filter(
-                                                              (c) =>
-                                                                  c !== column,
-                                                          ),
+                                                    group_by: value as GroupBy,
                                                 })
                                             }
                                         >
-                                            {columnLabel(column, customFields)}
-                                        </DropdownMenuCheckboxItem>
-                                    );
-                                })}
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-                    )}
+                                            {(
+                                                Object.keys(
+                                                    GROUP_LABELS,
+                                                ) as GroupBy[]
+                                            )
+                                                // A list is always grouped.
+                                                .filter(
+                                                    (key) =>
+                                                        key !== 'none' ||
+                                                        view.type === 'table',
+                                                )
+                                                .map((key) => (
+                                                    <DropdownMenuRadioItem
+                                                        key={key}
+                                                        value={key}
+                                                    >
+                                                        {GROUP_LABELS[key]}
+                                                    </DropdownMenuRadioItem>
+                                                ))}
+                                        </DropdownMenuRadioGroup>
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
+                            )}
 
-                    {view.type === 'gantt' && (
-                        <ToggleGroup
-                            type="single"
-                            size="sm"
-                            variant="outline"
-                            value={settings.zoom ?? 'week'}
-                            onValueChange={(value) =>
-                                value &&
-                                changeSettings({ zoom: value as GanttZoom })
-                            }
-                            aria-label="Zoom"
-                        >
-                            <ToggleGroupItem value="day">Day</ToggleGroupItem>
-                            <ToggleGroupItem value="week">Week</ToggleGroupItem>
-                            <ToggleGroupItem value="month">
-                                Month
-                            </ToggleGroupItem>
-                        </ToggleGroup>
-                    )}
+                            {view.type === 'table' && (
+                                <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                        <Button variant="outline" size="sm">
+                                            <Columns3 /> Columns
+                                        </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="start">
+                                        <DropdownMenuLabel className="text-xs text-muted-foreground">
+                                            Show columns
+                                        </DropdownMenuLabel>
+                                        {tableColumns(customFields).map(
+                                            (column) => {
+                                                // Drop columns for fields the project
+                                                // no longer uses, so the save validates.
+                                                const columns = (
+                                                    settings.columns ?? []
+                                                ).filter((c) =>
+                                                    tableColumns(
+                                                        customFields,
+                                                    ).includes(c),
+                                                );
 
-                    {view.type === 'gantt' && (
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => window.print()}
-                        >
-                            <Printer /> Print
-                        </Button>
-                    )}
+                                                return (
+                                                    <DropdownMenuCheckboxItem
+                                                        key={column}
+                                                        checked={columns.includes(
+                                                            column,
+                                                        )}
+                                                        onSelect={(event) =>
+                                                            event.preventDefault()
+                                                        }
+                                                        onCheckedChange={(
+                                                            checked,
+                                                        ) =>
+                                                            changeSettings({
+                                                                columns: checked
+                                                                    ? [
+                                                                          ...columns,
+                                                                          column,
+                                                                      ]
+                                                                    : columns.filter(
+                                                                          (c) =>
+                                                                              c !==
+                                                                              column,
+                                                                      ),
+                                                            })
+                                                        }
+                                                    >
+                                                        {columnLabel(
+                                                            column,
+                                                            customFields,
+                                                        )}
+                                                    </DropdownMenuCheckboxItem>
+                                                );
+                                            },
+                                        )}
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
+                            )}
 
-                    <FilterMenu
-                        filters={filters}
-                        onChange={(next) => changeSettings({ filters: next })}
-                    />
+                            {view.type === 'gantt' && (
+                                <ToggleGroup
+                                    type="single"
+                                    size="sm"
+                                    variant="outline"
+                                    value={settings.zoom ?? 'week'}
+                                    onValueChange={(value) =>
+                                        value &&
+                                        changeSettings({
+                                            zoom: value as GanttZoom,
+                                        })
+                                    }
+                                    aria-label="Zoom"
+                                >
+                                    <ToggleGroupItem value="day">
+                                        Day
+                                    </ToggleGroupItem>
+                                    <ToggleGroupItem value="week">
+                                        Week
+                                    </ToggleGroupItem>
+                                    <ToggleGroupItem value="month">
+                                        Month
+                                    </ToggleGroupItem>
+                                </ToggleGroup>
+                            )}
 
-                    <Button
-                        variant={settings.show_closed ? 'secondary' : 'outline'}
-                        size="sm"
-                        onClick={() =>
-                            changeSettings({
-                                show_closed: !settings.show_closed,
-                            })
-                        }
-                    >
-                        {settings.show_closed ? <Eye /> : <EyeOff />}
-                        {settings.show_closed
-                            ? 'Showing closed'
-                            : `Closed hidden (${closedCount})`}
-                    </Button>
-
-                    {canEdit && filtersChanged && (
-                        <>
-                            <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={saveFilters}
-                                title="Save these filters for everyone using this view"
-                            >
-                                Save to view
-                            </Button>
-                            <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => setLocalSettings(null)}
-                            >
-                                Reset filters
-                            </Button>
-                        </>
-                    )}
-
-                    <Button
-                        size="sm"
-                        className="ml-auto"
-                        onClick={() => setNewTaskOpen(true)}
-                    >
-                        <Plus /> {canEdit ? 'Task' : 'Request a task'}
-                    </Button>
-                </div>
-
-                <TaskSelectionProvider key={view.id} tasks={visibleTasks}>
-                    <div className="min-h-0 flex-1 overflow-y-auto">
-                        <RequestsInbox
-                            requests={visibleRequests}
-                            searching={searching}
-                        />
-                        {noTasksYet && (
-                            <EmptyState
-                                icon={ListPlus}
-                                className="m-4"
-                                title="No tasks yet"
-                                description={
-                                    canEdit
-                                        ? 'Break the work down into tasks, then assign them and set due dates.'
-                                        : 'Ask the team for something and it will appear here once they accept it.'
-                                }
-                            >
-                                <Button onClick={() => setNewTaskOpen(true)}>
-                                    <Plus />{' '}
-                                    {canEdit
-                                        ? 'Create your first task'
-                                        : 'Request a task'}
+                            {view.type === 'gantt' && (
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => window.print()}
+                                >
+                                    <Printer /> Print
                                 </Button>
-                            </EmptyState>
-                        )}
-                        {nothingFound && (
-                            <EmptyState
-                                icon={SearchX}
-                                className="m-4"
-                                title={
-                                    searching
-                                        ? `No tasks or requests match “${search.trim()}”`
-                                        : 'No tasks match these filters'
+                            )}
+
+                            <FilterMenu
+                                filters={filters}
+                                onChange={(next) =>
+                                    changeSettings({ filters: next })
                                 }
-                                description={
-                                    !settings.show_closed
-                                        ? 'Closed tasks are hidden, so it may be among those.'
-                                        : searching && filterCount > 0
-                                          ? 'The filters on this view are narrowing the search too.'
-                                          : searching
-                                            ? 'Try a different word or a task key.'
-                                            : 'Loosen or clear the filters to see more.'
+                            />
+
+                            <Button
+                                variant={
+                                    settings.show_closed
+                                        ? 'secondary'
+                                        : 'outline'
+                                }
+                                size="sm"
+                                onClick={() =>
+                                    changeSettings({
+                                        show_closed: !settings.show_closed,
+                                    })
                                 }
                             >
-                                <div className="flex flex-wrap justify-center gap-2">
-                                    {searching && (
+                                {settings.show_closed ? <Eye /> : <EyeOff />}
+                                {settings.show_closed
+                                    ? 'Showing closed'
+                                    : `Closed hidden (${closedCount})`}
+                            </Button>
+
+                            {canEdit && filtersChanged && (
+                                <>
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={saveFilters}
+                                        title="Save these filters for everyone using this view"
+                                    >
+                                        Save to view
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => setLocalSettings(null)}
+                                    >
+                                        Reset filters
+                                    </Button>
+                                </>
+                            )}
+
+                            <Button
+                                size="sm"
+                                className="ml-auto"
+                                onClick={() => setNewTaskOpen(true)}
+                            >
+                                <Plus /> {canEdit ? 'Task' : 'Request a task'}
+                            </Button>
+                        </div>
+
+                        <TaskSelectionProvider
+                            key={view.id}
+                            tasks={visibleTasks}
+                        >
+                            <div className="min-h-0 flex-1 overflow-y-auto">
+                                <RequestsInbox
+                                    requests={visibleRequests}
+                                    searching={searching}
+                                />
+                                {noTasksYet && (
+                                    <EmptyState
+                                        icon={ListPlus}
+                                        className="m-4"
+                                        title="No tasks yet"
+                                        description={
+                                            canEdit
+                                                ? 'Break the work down into tasks, then assign them and set due dates.'
+                                                : 'Ask the team for something and it will appear here once they accept it.'
+                                        }
+                                    >
                                         <Button
-                                            variant="outline"
-                                            onClick={() => setSearch('')}
+                                            onClick={() => setNewTaskOpen(true)}
                                         >
-                                            Clear search
+                                            <Plus />{' '}
+                                            {canEdit
+                                                ? 'Create your first task'
+                                                : 'Request a task'}
                                         </Button>
-                                    )}
-                                    {filterCount > 0 && (
-                                        <Button
-                                            variant="outline"
-                                            onClick={() =>
-                                                changeSettings({ filters: {} })
-                                            }
-                                        >
-                                            Clear filters
-                                        </Button>
-                                    )}
-                                </div>
-                            </EmptyState>
-                        )}
-                        {view.type === 'list' && showViewContent && (
-                            <ListView
-                                tasks={visibleTasks}
-                                settings={settings}
-                            />
-                        )}
-                        {view.type === 'table' && showViewContent && (
-                            <TableView
-                                tasks={visibleTasks}
-                                settings={settings}
-                                onSettingsChange={changeSettings}
-                            />
-                        )}
-                        {view.type === 'board' && showViewContent && (
-                            <BoardView
-                                tasks={visibleTasks}
-                                settings={settings}
-                            />
-                        )}
-                        {view.type === 'gantt' &&
-                            showViewContent &&
-                            (mounted ? (
-                                <Suspense fallback={<LoadingView />}>
-                                    <GanttView
+                                    </EmptyState>
+                                )}
+                                {nothingFound && (
+                                    <EmptyState
+                                        icon={SearchX}
+                                        className="m-4"
+                                        title={
+                                            searching
+                                                ? `No tasks or requests match “${search.trim()}”`
+                                                : 'No tasks match these filters'
+                                        }
+                                        description={
+                                            !settings.show_closed
+                                                ? 'Closed tasks are hidden, so it may be among those.'
+                                                : searching && filterCount > 0
+                                                  ? 'The filters on this view are narrowing the search too.'
+                                                  : searching
+                                                    ? 'Try a different word or a task key.'
+                                                    : 'Loosen or clear the filters to see more.'
+                                        }
+                                    >
+                                        <div className="flex flex-wrap justify-center gap-2">
+                                            {searching && (
+                                                <Button
+                                                    variant="outline"
+                                                    onClick={() =>
+                                                        setSearch('')
+                                                    }
+                                                >
+                                                    Clear search
+                                                </Button>
+                                            )}
+                                            {filterCount > 0 && (
+                                                <Button
+                                                    variant="outline"
+                                                    onClick={() =>
+                                                        changeSettings({
+                                                            filters: {},
+                                                        })
+                                                    }
+                                                >
+                                                    Clear filters
+                                                </Button>
+                                            )}
+                                        </div>
+                                    </EmptyState>
+                                )}
+                                {view.type === 'list' && showViewContent && (
+                                    <ListView
                                         tasks={visibleTasks}
-                                        dependencies={dependencies}
                                         settings={settings}
                                     />
-                                </Suspense>
-                            ) : (
-                                <LoadingView />
-                            ))}
-                    </div>
-                    {/* Outside the scroll container, so it can stick to the window. */}
-                    <BulkActionBar />
-                </TaskSelectionProvider>
+                                )}
+                                {view.type === 'table' && showViewContent && (
+                                    <TableView
+                                        tasks={visibleTasks}
+                                        settings={settings}
+                                        onSettingsChange={changeSettings}
+                                    />
+                                )}
+                                {view.type === 'board' && showViewContent && (
+                                    <BoardView
+                                        tasks={visibleTasks}
+                                        settings={settings}
+                                    />
+                                )}
+                                {view.type === 'gantt' &&
+                                    showViewContent &&
+                                    (mounted ? (
+                                        <Suspense fallback={<LoadingView />}>
+                                            <GanttView
+                                                tasks={visibleTasks}
+                                                dependencies={dependencies}
+                                                settings={settings}
+                                            />
+                                        </Suspense>
+                                    ) : (
+                                        <LoadingView />
+                                    ))}
+                            </div>
+                            {/* Outside the scroll container, so it can stick to the window. */}
+                            <BulkActionBar />
+                        </TaskSelectionProvider>
+                    </>
+                )}
             </div>
 
             <TaskSheet

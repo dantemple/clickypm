@@ -10,7 +10,6 @@ use App\Models\Team;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AttachmentController extends Controller
@@ -44,11 +43,7 @@ class AttachmentController extends Controller
     {
         Gate::authorize('view', $task);
 
-        if ($attachment->usesSignedUrls()) {
-            return redirect()->away($attachment->signedUrl());
-        }
-
-        return Storage::disk($attachment->disk)->download($attachment->path, $attachment->name);
+        return $attachment->downloadResponse();
     }
 
     /**
@@ -59,17 +54,7 @@ class AttachmentController extends Controller
     {
         Gate::authorize('view', $task);
 
-        abort_unless($attachment->isPreviewable(), 404);
-
-        if ($attachment->usesSignedUrls()) {
-            return redirect()->away($attachment->signedUrl(inline: true));
-        }
-
-        return Storage::disk($attachment->disk)->response($attachment->path, $attachment->name, [
-            'Content-Type' => $attachment->mime_type,
-            'X-Content-Type-Options' => 'nosniff',
-            'Cache-Control' => 'private, max-age=86400',
-        ]);
+        return $attachment->previewResponse();
     }
 
     /**
