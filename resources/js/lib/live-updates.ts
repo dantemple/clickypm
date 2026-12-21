@@ -2,7 +2,7 @@ import { router } from '@inertiajs/react';
 import { useEcho, useEchoNotification } from '@laravel/echo-react';
 import { flashTasks } from '@/lib/task-effects';
 
-/** Props the sidebar and dashboard show for the current workspace. */
+/** Props the sidebar, dashboard and activity feed show for the workspace. */
 const WORKSPACE_PROPS = [
     'projects',
     'projectStats',
@@ -11,6 +11,7 @@ const WORKSPACE_PROPS = [
     'clientWork',
     'trashedProjects',
     'trashedTasks',
+    'newestActivity',
 ];
 
 /** Props of the project page itself. */
