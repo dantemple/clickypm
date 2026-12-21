@@ -1,6 +1,6 @@
-import { ArrowDown, ArrowUp, Maximize2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronRight, Maximize2 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { CustomFieldInput } from '@/components/custom-fields/custom-field-input';
 import { useProject } from '@/components/projects/project-context';
 import { AddTaskRow } from '@/components/tasks/add-task-row';
@@ -11,6 +11,8 @@ import {
     useTaskSelection,
 } from '@/components/tasks/task-selection';
 import { TaskBadges } from '@/components/tasks/task-badges';
+import { useTaskGroups } from '@/components/tasks/task-groups';
+import type { TaskGroup, TaskGrouping } from '@/components/tasks/task-groups';
 import {
     AssigneePicker,
     DueDatePicker,
@@ -82,6 +84,9 @@ export function TableView({
         customFields,
     );
 
+    const groupBy = settings.group_by ?? 'none';
+    const grouped = groupBy !== 'none' && sorted.length > 0;
+
     // Click once for ascending, again for descending, a third time to reset.
     const cycleSort = (column: SortColumn) => {
         const next =
@@ -150,29 +155,119 @@ export function TableView({
                             )}
                         </tr>
                     </thead>
-                    <tbody>
-                        {sorted.map((task) => (
-                            <TableRow
-                                key={task.id}
-                                task={task}
-                                columns={columns}
-                            />
-                        ))}
-                        {sorted.length === 0 && (
-                            <tr>
-                                <td
-                                    colSpan={columns.length + 1}
-                                    className="px-3 py-8 text-center text-muted-foreground"
-                                >
-                                    No tasks match this view.
-                                </td>
-                            </tr>
-                        )}
-                    </tbody>
+                    {grouped ? (
+                        <TableGroups
+                            // Groups folded away by status mean nothing by
+                            // priority.
+                            key={groupBy}
+                            tasks={sorted}
+                            groupBy={groupBy}
+                            columns={columns}
+                        />
+                    ) : (
+                        <tbody>
+                            {sorted.map((task) => (
+                                <TableRow
+                                    key={task.id}
+                                    task={task}
+                                    columns={columns}
+                                />
+                            ))}
+                            {sorted.length === 0 && (
+                                <tr>
+                                    <td
+                                        colSpan={columns.length + 1}
+                                        className="px-3 py-8 text-center text-muted-foreground"
+                                    >
+                                        No tasks match this view.
+                                    </td>
+                                </tr>
+                            )}
+                        </tbody>
+                    )}
                 </table>
-                <AddTaskRow className="border-t" />
+                {/* Each group has its own. */}
+                {!grouped && <AddTaskRow className="border-t" />}
             </div>
         </div>
+    );
+}
+
+/** The rows under a heading for each group that has any tasks. */
+function TableGroups({
+    tasks,
+    groupBy,
+    columns,
+}: {
+    tasks: Task[];
+    groupBy: TaskGrouping;
+    columns: Column[];
+}) {
+    const groups = useTaskGroups(tasks, groupBy).filter(
+        (group) => group.tasks.length > 0,
+    );
+
+    return groups.map((group) => (
+        <TableGroup key={group.key} group={group} columns={columns} />
+    ));
+}
+
+function TableGroup({
+    group,
+    columns,
+}: {
+    group: TaskGroup;
+    columns: Column[];
+}) {
+    const { canEdit } = useProject();
+    const [collapsed, setCollapsed] = useState(false);
+
+    return (
+        <tbody>
+            <tr className="group bg-muted/20">
+                <th
+                    colSpan={columns.length + 1}
+                    scope="rowgroup"
+                    className="border-b px-3 py-2 text-left font-normal"
+                >
+                    {/* Stays in view while the columns scroll sideways. */}
+                    <div className="sticky left-3 flex w-fit items-center gap-2">
+                        <SelectTasksCheckbox
+                            tasks={group.tasks}
+                            label="Select every task in this group"
+                        />
+                        <button
+                            type="button"
+                            aria-expanded={!collapsed}
+                            className="flex items-center gap-2 rounded focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                            onClick={() => setCollapsed(!collapsed)}
+                        >
+                            <ChevronRight
+                                className={cn(
+                                    'size-4 text-muted-foreground transition-transform',
+                                    !collapsed && 'rotate-90',
+                                )}
+                            />
+                            {group.label}
+                            <span className="text-muted-foreground">
+                                {group.tasks.length}
+                            </span>
+                        </button>
+                    </div>
+                </th>
+            </tr>
+            {!collapsed &&
+                group.tasks.map((task) => (
+                    <TableRow key={task.id} task={task} columns={columns} />
+                ))}
+            {!collapsed && canEdit && (
+                <tr>
+                    <td colSpan={columns.length + 1} className="border-b p-0">
+                        <AddTaskRow defaults={group.defaults} />
+                    </td>
+                </tr>
+            )}
+        </tbody>
     );
 }
 

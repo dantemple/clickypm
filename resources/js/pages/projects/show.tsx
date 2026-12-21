@@ -148,6 +148,7 @@ const GanttView = lazy(() =>
 );
 
 const GROUP_LABELS: Record<GroupBy, string> = {
+    none: 'None',
     status: 'Status',
     priority: 'Priority',
     assignee: 'Assignee',
@@ -206,6 +207,8 @@ export default function ProjectShow({
         ...view.settings,
         ...(localSettings?.viewId === view.id ? localSettings.settings : {}),
     };
+    const groupBy =
+        settings.group_by ?? (view.type === 'table' ? 'none' : 'status');
     const changeSettings = (changes: Partial<ViewSettings>) => {
         if (canEdit && !('filters' in changes || 'show_closed' in changes)) {
             saveViewSettings(project.id, view, changes);
@@ -492,16 +495,11 @@ export default function ProjectShow({
                         />
                     </div>
 
-                    {view.type === 'list' && (
+                    {(view.type === 'list' || view.type === 'table') && (
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                                 <Button variant="outline" size="sm">
-                                    <Layers /> Group:{' '}
-                                    {
-                                        GROUP_LABELS[
-                                            settings.group_by ?? 'status'
-                                        ]
-                                    }
+                                    <Layers /> Group: {GROUP_LABELS[groupBy]}
                                 </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="start">
@@ -509,23 +507,28 @@ export default function ProjectShow({
                                     Group by
                                 </DropdownMenuLabel>
                                 <DropdownMenuRadioGroup
-                                    value={settings.group_by ?? 'status'}
+                                    value={groupBy}
                                     onValueChange={(value) =>
                                         changeSettings({
                                             group_by: value as GroupBy,
                                         })
                                     }
                                 >
-                                    {(
-                                        Object.keys(GROUP_LABELS) as GroupBy[]
-                                    ).map((key) => (
-                                        <DropdownMenuRadioItem
-                                            key={key}
-                                            value={key}
-                                        >
-                                            {GROUP_LABELS[key]}
-                                        </DropdownMenuRadioItem>
-                                    ))}
+                                    {(Object.keys(GROUP_LABELS) as GroupBy[])
+                                        // A list is always grouped.
+                                        .filter(
+                                            (key) =>
+                                                key !== 'none' ||
+                                                view.type === 'table',
+                                        )
+                                        .map((key) => (
+                                            <DropdownMenuRadioItem
+                                                key={key}
+                                                value={key}
+                                            >
+                                                {GROUP_LABELS[key]}
+                                            </DropdownMenuRadioItem>
+                                        ))}
                                 </DropdownMenuRadioGroup>
                             </DropdownMenuContent>
                         </DropdownMenu>
