@@ -12,6 +12,11 @@ import {
     store as storeCommentRoute,
     update as updateCommentRoute,
 } from '@/routes/projects/tasks/comments';
+import {
+    destroy as destroyTasksRoute,
+    restore as restoreTasksRoute,
+    update as updateTasksRoute,
+} from '@/routes/projects/tasks/bulk';
 import { restore as restoreTrashedTaskRoute } from '@/routes/trash/tasks';
 import {
     destroy as destroyAttachmentRoute,
@@ -132,6 +137,53 @@ export function deleteTask(
             },
         },
     );
+}
+
+/** Set the same status, priority or assignee on several tasks at once. */
+export function updateTasks(
+    projectId: number,
+    ids: number[],
+    data: Pick<TaskInput, 'status_id' | 'priority' | 'assignee_id'>,
+    onFinish?: () => void,
+): void {
+    router.patch(
+        updateTasksRoute.url({ project: projectId }),
+        { ids, ...data },
+        { ...visitOptions, onFinish },
+    );
+}
+
+/** Move several tasks to the trash, with one Undo for all of them. */
+export function deleteTasks(
+    projectId: number,
+    ids: number[],
+    callbacks: { onSuccess?: () => void; onFinish?: () => void } = {},
+): void {
+    router.delete(destroyTasksRoute.url({ project: projectId }), {
+        ...visitOptions,
+        data: { ids },
+        onFinish: callbacks.onFinish,
+        onSuccess: () => {
+            callbacks.onSuccess?.();
+            toast.success(
+                ids.length === 1
+                    ? '1 task moved to the trash'
+                    : `${ids.length} tasks moved to the trash`,
+                {
+                    duration: 8000,
+                    action: {
+                        label: 'Undo',
+                        onClick: () =>
+                            router.post(
+                                restoreTasksRoute.url({ project: projectId }),
+                                { ids },
+                                visitOptions,
+                            ),
+                    },
+                },
+            );
+        },
+    });
 }
 
 export function acceptTask(task: Task): void {

@@ -1,9 +1,15 @@
 import { ArrowDown, ArrowUp, Maximize2 } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { useRef } from 'react';
 import { CustomFieldInput } from '@/components/custom-fields/custom-field-input';
 import { useProject } from '@/components/projects/project-context';
 import { AddTaskRow } from '@/components/tasks/add-task-row';
 import { TagList } from '@/components/tasks/tag-badge';
+import {
+    SelectTaskCheckbox,
+    SelectTasksCheckbox,
+    useTaskSelection,
+} from '@/components/tasks/task-selection';
 import { TaskBadges } from '@/components/tasks/task-badges';
 import {
     AssigneePicker,
@@ -88,7 +94,12 @@ export function TableView({
         onSettingsChange({ sort: next });
     };
 
-    const header = (column: SortColumn, label: string, className?: string) => (
+    const header = (
+        column: SortColumn,
+        label: string,
+        className?: string,
+        before?: ReactNode,
+    ) => (
         <th
             key={column}
             className={cn(
@@ -96,19 +107,22 @@ export function TableView({
                 className,
             )}
         >
-            <button
-                type="button"
-                className="flex items-center gap-1 hover:text-foreground"
-                onClick={() => cycleSort(column)}
-            >
-                {label}
-                {sort.column === column &&
-                    (sort.direction === 'asc' ? (
-                        <ArrowUp className="size-3" />
-                    ) : (
-                        <ArrowDown className="size-3" />
-                    ))}
-            </button>
+            <div className="flex items-center gap-2">
+                {before}
+                <button
+                    type="button"
+                    className="flex items-center gap-1 hover:text-foreground"
+                    onClick={() => cycleSort(column)}
+                >
+                    {label}
+                    {sort.column === column &&
+                        (sort.direction === 'asc' ? (
+                            <ArrowUp className="size-3" />
+                        ) : (
+                            <ArrowDown className="size-3" />
+                        ))}
+                </button>
+            </div>
         </th>
     );
 
@@ -117,8 +131,16 @@ export function TableView({
             <div className="overflow-x-auto rounded-lg border">
                 <table className="w-full border-collapse text-sm">
                     <thead className="bg-muted/40">
-                        <tr>
-                            {header('title', 'Name', 'min-w-72')}
+                        <tr className="group">
+                            {header(
+                                'title',
+                                'Name',
+                                'min-w-72',
+                                <SelectTasksCheckbox
+                                    tasks={sorted}
+                                    label="Select every task"
+                                />,
+                            )}
                             {columns.map((column) =>
                                 header(
                                     column,
@@ -157,6 +179,7 @@ export function TableView({
 function TableRow({ task, columns }: { task: Task; columns: Column[] }) {
     const { openTask, customFields } = useProject();
     const flash = useLiveFlash(task.id);
+    const { isSelected } = useTaskSelection();
 
     const cell = (column: Column) => {
         const field = fieldForColumn(column, customFields);
@@ -190,9 +213,16 @@ function TableRow({ task, columns }: { task: Task; columns: Column[] }) {
     };
 
     return (
-        <tr className={cn('group hover:bg-muted/40', flash && 'live-flash')}>
+        <tr
+            className={cn(
+                'group hover:bg-muted/40',
+                isSelected(task) && 'bg-primary/5 hover:bg-primary/10',
+                flash && 'live-flash',
+            )}
+        >
             <td className="border-r border-b px-3 py-1">
                 <div className="flex items-center gap-2">
+                    <SelectTaskCheckbox task={task} />
                     <StatusToggle task={task} />
                     <TitleInput task={task} />
                     <TaskBadges task={task} />
