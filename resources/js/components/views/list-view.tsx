@@ -22,11 +22,11 @@ import {
     useTaskSelection,
 } from '@/components/tasks/task-selection';
 import { TaskBadges } from '@/components/tasks/task-badges';
+import { useTaskGroups } from '@/components/tasks/task-groups';
+import type { TaskGroup, TaskGrouping } from '@/components/tasks/task-groups';
 import {
     AssigneePicker,
     DueDatePicker,
-    MemberAvatar,
-    PriorityFlag,
     PriorityPicker,
     StatusBadge,
     StatusPicker,
@@ -36,14 +36,7 @@ import { statusDropId, useTaskDrag } from '@/hooks/use-task-drag';
 import { useLiveFlash, useTitleClasses } from '@/lib/task-effects';
 import { taskKey } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
-import type { GroupBy, Task, TaskInput, ViewSettings } from '@/types';
-
-type Group = {
-    key: string;
-    label: ReactNode;
-    tasks: Task[];
-    defaults: TaskInput;
-};
+import type { Task, ViewSettings } from '@/types';
 
 const ROW_GRID =
     'grid grid-cols-[minmax(0,1fr)_3rem_6.5rem] items-center gap-3 sm:grid-cols-[minmax(0,1fr)_6rem_7.5rem_7rem]';
@@ -56,7 +49,7 @@ export function ListView({
     settings: ViewSettings;
 }) {
     const { canEdit } = useProject();
-    const groupBy = settings.group_by ?? 'status';
+    const groupBy = listGrouping(settings);
     const drag = useTaskDrag(tasks);
     const groups = useGroups(tasks, groupBy, settings, drag);
     const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -119,7 +112,7 @@ function ListGroup({
     draggable,
     showStatus,
 }: {
-    group: Group;
+    group: TaskGroup;
     collapsed: boolean;
     onToggle: () => void;
     draggable: boolean;
@@ -318,6 +311,11 @@ function ListRow({
     );
 }
 
+/** A list is always grouped, by status unless told otherwise. */
+function listGrouping({ group_by }: ViewSettings): TaskGrouping {
+    return group_by && group_by !== 'none' ? group_by : 'status';
+}
+
 /** Draggable rows keep a gutter on the left for the drag handle. */
 function rowPadding(draggable: boolean): string {
     return draggable ? 'pr-3 pl-7' : 'px-3';
@@ -325,78 +323,29 @@ function rowPadding(draggable: boolean): string {
 
 function useGroups(
     tasks: Task[],
-    groupBy: GroupBy,
+    groupBy: TaskGrouping,
     settings: ViewSettings,
     drag: ReturnType<typeof useTaskDrag>,
-): Group[] {
-    const { statuses, members, priorities } = useProject();
+): TaskGroup[] {
+    const { statuses } = useProject();
+    const groups = useTaskGroups(tasks, groupBy);
 
-    if (groupBy === 'status') {
-        return statuses
-            .filter((status) => settings.show_closed || !status.is_done)
-            .map((status) => ({
-                key: statusDropId(status.id),
-                label: <StatusBadge status={status} />,
-                // Follow the drag in progress rather than the tasks' own
-                // statuses, so rows make room and stay put after a drop.
-                tasks: (drag.columns[status.id] ?? [])
-                    .map((id) => drag.tasksById.get(id))
-                    .filter((task): task is Task => !!task),
-                defaults: { status_id: status.id },
-            }));
-    }
-
-    if (groupBy === 'priority') {
-        return [
-            ...priorities.map((priority) => ({
-                key: `priority-${priority.value}`,
-                label: (
-                    <span className="flex items-center gap-1.5 font-medium">
-                        <PriorityFlag priority={priority.value} />
-                        {priority.label}
-                    </span>
-                ),
-                tasks: tasks.filter((task) => task.priority === priority.value),
-                defaults: { priority: priority.value },
-            })),
-            {
-                key: 'priority-none',
-                label: (
-                    <span className="flex items-center gap-1.5 font-medium text-muted-foreground">
-                        <PriorityFlag priority={null} /> No priority
-                    </span>
-                ),
-                tasks: tasks.filter((task) => task.priority === null),
-                defaults: {},
-            },
-        ].filter(
-            (group) => group.tasks.length > 0 || group.key === 'priority-none',
+    if (groupBy !== 'status') {
+        return groups.filter(
+            (group) => group.tasks.length > 0 || group.isFallback,
         );
     }
 
-    return [
-        ...members.map((member) => ({
-            key: `assignee-${member.id}`,
-            label: (
-                <span className="flex items-center gap-2 font-medium">
-                    <MemberAvatar member={member} className="size-5" />
-                    {member.name}
-                </span>
-            ),
-            tasks: tasks.filter((task) => task.assignee_id === member.id),
-            defaults: { assignee_id: member.id },
-        })),
-        {
-            key: 'assignee-none',
-            label: (
-                <span className="font-medium text-muted-foreground">
-                    Unassigned
-                </span>
-            ),
-            tasks: tasks.filter((task) => task.assignee_id === null),
-            defaults: {},
-        },
-    ].filter(
-        (group) => group.tasks.length > 0 || group.key === 'assignee-none',
-    );
+    return statuses
+        .filter((status) => settings.show_closed || !status.is_done)
+        .map((status) => ({
+            key: statusDropId(status.id),
+            label: <StatusBadge status={status} />,
+            // Follow the drag in progress rather than the tasks' own
+            // statuses, so rows make room and stay put after a drop.
+            tasks: (drag.columns[status.id] ?? [])
+                .map((id) => drag.tasksById.get(id))
+                .filter((task): task is Task => !!task),
+            defaults: { status_id: status.id },
+        }));
 }

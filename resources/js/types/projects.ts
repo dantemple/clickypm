@@ -11,7 +11,8 @@ export type TaskDependency = {
     lag_days: number;
 };
 
-export type GroupBy = 'status' | 'priority' | 'assignee';
+/** Only tables can go without groups. */
+export type GroupBy = 'none' | 'status' | 'priority' | 'assignee';
 
 export type TaskColumn =
     | 'status'

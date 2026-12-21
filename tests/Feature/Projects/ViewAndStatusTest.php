@@ -57,6 +57,26 @@ class ViewAndStatusTest extends TestCase
             ->assertSessionHasErrors(['settings.group_by', 'settings.columns.0']);
     }
 
+    public function test_a_table_can_be_grouped_and_ungrouped_but_a_list_is_always_grouped()
+    {
+        $user = User::factory()->create();
+        $project = Project::factory()->for($user->currentTeam)->create();
+        $table = $project->views()->create(['name' => 'Table', 'type' => ViewType::Table, 'position' => 9]);
+        $list = $project->views()->create(['name' => 'List', 'type' => ViewType::List, 'position' => 10]);
+        $save = fn ($view, string $groupBy) => $this->actingAs($user)
+            ->patch(route('projects.views.update', [$user->currentTeam, $project, $view]), ['settings' => ['group_by' => $groupBy]]);
+
+        foreach (['status', 'priority', 'assignee', 'none'] as $groupBy) {
+            $save($table, $groupBy)->assertSessionHasNoErrors();
+            $this->assertSame($groupBy, $table->refresh()->settings['group_by']);
+        }
+
+        // The table's other settings are kept.
+        $this->assertSame(['status', 'assignee', 'priority', 'due_date'], $table->settings['columns']);
+
+        $save($list, 'none')->assertSessionHasErrors('settings.group_by');
+    }
+
     public function test_a_view_saves_its_filters()
     {
         $user = User::factory()->create();

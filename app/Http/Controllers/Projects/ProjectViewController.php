@@ -225,7 +225,11 @@ class ProjectViewController extends Controller
             'settings' => ['sometimes', 'array'],
             'settings.show_closed' => ['sometimes', 'boolean'],
             'settings.zoom' => ['sometimes', Rule::in(['day', 'week', 'month'])],
-            'settings.group_by' => ['sometimes', Rule::in(['status', 'priority', 'assignee'])],
+            'settings.group_by' => ['sometimes', Rule::in([
+                'status', 'priority', 'assignee',
+                // A list is always grouped; a table doesn't have to be.
+                ...($view->type === ViewType::Table ? ['none'] : []),
+            ])],
             'settings.sort' => ['sometimes', 'array'],
             'settings.sort.column' => ['required_with:settings.sort', Rule::in(['position', 'title', ...$columns])],
             'settings.sort.direction' => ['required_with:settings.sort', Rule::in(['asc', 'desc'])],
