@@ -28,6 +28,7 @@ const PROJECT_PROPS = [
     'requests',
     'dependencies',
     'members',
+    'documents',
 ];
 
 /**
@@ -35,7 +36,14 @@ const PROJECT_PROPS = [
  * links between them, and the tag counts. The project's own details, views,
  * statuses, members and fields only change with a project-level message.
  */
-const TASK_LEVEL_PROPS = ['tasks', 'requests', 'dependencies', 'tags'];
+const TASK_LEVEL_PROPS = [
+    'tasks',
+    'requests',
+    'dependencies',
+    'tags',
+    // Files on tasks show in the Documents view too.
+    'documents',
+];
 
 /** Props of the open task's panel. */
 const TASK_PROPS = [

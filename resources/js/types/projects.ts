@@ -1,4 +1,4 @@
-export type ViewType = 'list' | 'board' | 'table' | 'gantt';
+export type ViewType = 'list' | 'board' | 'table' | 'gantt' | 'documents';
 
 export type GanttZoom = 'day' | 'week' | 'month' | 'year';
 
@@ -196,6 +196,26 @@ export type Attachment = {
     size: number;
     mime_type: string | null;
     user: { id: number; name: string } | null;
+    created_at: string;
+    download_url: string;
+    preview_url: string | null;
+};
+
+/** A file in the Documents view, wherever in the project it came from. */
+export type ProjectFile = {
+    id: string;
+    source: 'document' | 'attachment' | 'screenshot';
+    /** Set for the project's own documents, which can be shared and deleted. */
+    document_id: number | null;
+    name: string;
+    /** Not known for screenshots. */
+    size: number | null;
+    is_image: boolean;
+    /** Clients can't see it. */
+    team_only: boolean;
+    user: { id: number; name: string } | null;
+    task: { id: number; number: number; title: string } | null;
+    comment_id: number | null;
     created_at: string;
     download_url: string;
     preview_url: string | null;

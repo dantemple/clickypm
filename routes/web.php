@@ -15,6 +15,7 @@ use App\Http\Controllers\Projects\CommentController;
 use App\Http\Controllers\Projects\DependencyController;
 use App\Http\Controllers\Projects\ProjectController;
 use App\Http\Controllers\Projects\ProjectCustomFieldController;
+use App\Http\Controllers\Projects\ProjectDocumentController;
 use App\Http\Controllers\Projects\ProjectGitHubController;
 use App\Http\Controllers\Projects\ProjectStatusController;
 use App\Http\Controllers\Projects\ProjectTagController;
@@ -72,6 +73,12 @@ Route::prefix('{current_team}')
         Route::get('projects/{project}/views/{view}', [ProjectViewController::class, 'show'])->name('projects.views.show');
         Route::patch('projects/{project}/views/{view}', [ProjectViewController::class, 'update'])->name('projects.views.update');
         Route::delete('projects/{project}/views/{view}', [ProjectViewController::class, 'destroy'])->name('projects.views.destroy');
+
+        Route::post('projects/{project}/documents', [ProjectDocumentController::class, 'store'])->name('projects.documents.store');
+        Route::get('projects/{project}/documents/{document}', [ProjectDocumentController::class, 'download'])->name('projects.documents.download');
+        Route::get('projects/{project}/documents/{document}/preview', [ProjectDocumentController::class, 'preview'])->name('projects.documents.preview');
+        Route::patch('projects/{project}/documents/{document}', [ProjectDocumentController::class, 'update'])->name('projects.documents.update');
+        Route::delete('projects/{project}/documents/{document}', [ProjectDocumentController::class, 'destroy'])->name('projects.documents.destroy');
 
         Route::post('projects/{project}/tasks', [TaskController::class, 'store'])->name('projects.tasks.store');
         // Several tasks at once, listed by id in the request.

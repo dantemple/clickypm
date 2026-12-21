@@ -8,6 +8,7 @@ enum ViewType: string
     case Board = 'board';
     case Table = 'table';
     case Gantt = 'gantt';
+    case Documents = 'documents';
 
     /**
      * Get the display label for the view type.
@@ -39,6 +40,10 @@ enum ViewType: string
             ],
             self::Gantt => [
                 'zoom' => 'week',
+                'show_closed' => true,
+            ],
+            // Shows files rather than tasks, so there's nothing to set up.
+            self::Documents => [
                 'show_closed' => true,
             ],
         };

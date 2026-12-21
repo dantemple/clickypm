@@ -1,0 +1,151 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\Attachment;
+use App\Models\Comment;
+use App\Models\Project;
+use App\Models\ProjectDocument;
+use App\Models\Task;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
+
+/**
+ * Every file in a project that the viewer may see, newest first: its own
+ * documents, the files on its tasks and the screenshots in their comments.
+ */
+class ProjectFiles
+{
+    /**
+     * @param  Project  $project  With its team loaded, as links need it.
+     */
+    public function __construct(private Project $project, private User $user, private bool $isClient) {}
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function all(): array
+    {
+        return collect([...$this->documents(), ...$this->attachments(), ...$this->screenshots()])
+            ->sortByDesc('created_at')
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function documents(): array
+    {
+        return $this->project->documents()
+            ->visibleTo($this->isClient)
+            ->with('user:id,name')
+            ->latest('id')
+            ->get()
+            ->toBase()
+            ->map(function (ProjectDocument $document) {
+                $route = [$this->project->team, $this->project, $document];
+
+                return [
+                    'id' => "document-{$document->id}",
+                    'source' => 'document',
+                    'document_id' => $document->id,
+                    'name' => $document->name,
+                    'size' => $document->size,
+                    'is_image' => str_starts_with((string) $document->mime_type, 'image/'),
+                    'team_only' => ! $document->shared_with_clients,
+                    'user' => $document->user?->only(['id', 'name']),
+                    'task' => null,
+                    'comment_id' => null,
+                    'created_at' => $document->created_at?->toIso8601String(),
+                    'download_url' => route('projects.documents.download', $route),
+                    'preview_url' => $document->isPreviewable() ? route('projects.documents.preview', $route) : null,
+                ];
+            })
+            ->all();
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function attachments(): array
+    {
+        return Attachment::query()
+            ->whereIn('task_id', $this->taskIds())
+            ->with(['user:id,name', 'task:id,project_id,number,title'])
+            ->latest('id')
+            ->get()
+            ->toBase()
+            ->map(function (Attachment $attachment) {
+                $attachment->task->setRelation('project', $this->project);
+                $data = $attachment->toAttachmentData();
+
+                return [
+                    'id' => "attachment-{$attachment->id}",
+                    'source' => 'attachment',
+                    'document_id' => null,
+                    'name' => $attachment->name,
+                    'size' => $attachment->size,
+                    'is_image' => str_starts_with((string) $attachment->mime_type, 'image/'),
+                    'team_only' => false,
+                    'user' => $data['user'],
+                    'task' => $attachment->task->only(['id', 'number', 'title']),
+                    'comment_id' => null,
+                    'created_at' => $data['created_at'],
+                    'download_url' => $data['download_url'],
+                    'preview_url' => $data['preview_url'],
+                ];
+            })
+            ->all();
+    }
+
+    /**
+     * Screenshots are stored inside their comment, without a name or size.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function screenshots(): array
+    {
+        return Comment::query()
+            ->whereNotNull('screenshots')
+            ->whereIn('task_id', $this->taskIds())
+            ->visibleTo($this->isClient)
+            ->with(['user:id,name', 'task:id,project_id,number,title'])
+            ->latest('id')
+            ->get()
+            ->toBase()
+            ->flatMap(fn (Comment $comment) => collect($comment->screenshots)->keys()->map(function (int $index) use ($comment) {
+                $url = route('projects.tasks.comments.screenshot', [$this->project->team, $this->project, $comment->task_id, $comment, $index]);
+
+                return [
+                    'id' => "screenshot-{$comment->id}-{$index}",
+                    'source' => 'screenshot',
+                    'document_id' => null,
+                    'name' => "Screenshot on {$this->project->key}-{$comment->task->number}",
+                    'size' => null,
+                    'is_image' => true,
+                    'team_only' => $comment->is_internal,
+                    'user' => $comment->user?->only(['id', 'name']),
+                    'task' => $comment->task->only(['id', 'number', 'title']),
+                    'comment_id' => $comment->id,
+                    'created_at' => $comment->created_at?->toIso8601String(),
+                    'download_url' => $url,
+                    'preview_url' => $url,
+                ];
+            }))
+            ->all();
+    }
+
+    /**
+     * The tasks the viewer may open. Ones in the trash drop out.
+     *
+     * @return Builder<Task>
+     */
+    private function taskIds(): Builder
+    {
+        return Task::query()
+            ->select('tasks.id')
+            ->where('project_id', $this->project->id)
+            ->visibleTo($this->user, $this->isClient);
+    }
+}

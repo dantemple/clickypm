@@ -16,6 +16,7 @@ use App\Models\TaskActivity;
 use App\Models\TaskDependency;
 use App\Models\Team;
 use App\Models\User;
+use App\Support\ProjectFiles;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -107,6 +108,10 @@ class ProjectViewController extends Controller
             'canManageFields' => $user->can('update', $current_team),
             'tasks' => fn () => $tasks(false),
             'requests' => fn () => $tasks(true),
+            // Every file in the project, for the Documents view only.
+            'documents' => fn () => $view->type === ViewType::Documents
+                ? (new ProjectFiles($project->setRelation('team', $current_team), $user, $isClient))->all()
+                : [],
             // Links between the project's tasks, for the Gantt chart and the
             // task panel. Only the Gantt module uses them.
             'dependencies' => fn () => $current_team->hasFeature(TeamFeature::Gantt)

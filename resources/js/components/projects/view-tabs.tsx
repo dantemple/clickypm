@@ -2,6 +2,7 @@ import { Link, router, usePage } from '@inertiajs/react';
 import {
     ChartGantt,
     ChevronDown,
+    FolderOpen,
     Kanban,
     List,
     Pencil,
@@ -31,6 +32,7 @@ export const VIEW_ICONS: Record<ViewType, typeof List> = {
     board: Kanban,
     table: Sheet,
     gantt: ChartGantt,
+    documents: FolderOpen,
 };
 
 export function ViewTabs({
@@ -55,7 +57,9 @@ export function ViewTabs({
 
     const deleteView = (view: ProjectView) => {
         if (
-            confirm(`Delete the “${view.name}” view? Tasks are not affected.`)
+            confirm(
+                `Delete the “${view.name}” view? ${view.type === 'documents' ? 'Files' : 'Tasks'} are not affected.`,
+            )
         ) {
             router.delete(
                 destroyViewRoute.url({ project: project.id, view: view.id }),

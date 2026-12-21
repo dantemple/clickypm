@@ -39,6 +39,7 @@ use Illuminate\Support\Facades\Storage;
  * @property-read Collection<int, Status> $statuses
  * @property-read Collection<int, ProjectView> $views
  * @property-read Collection<int, Task> $tasks
+ * @property-read Collection<int, ProjectDocument> $documents
  * @property-read Collection<int, CustomField> $customFields
  * @property-read Collection<int, TaskDependency> $dependencies
  * @property-read Collection<int, Tag> $tags
@@ -148,6 +149,16 @@ class Project extends Model
     public function tasks(): HasMany
     {
         return $this->hasMany(Task::class);
+    }
+
+    /**
+     * Files kept with the project itself rather than on a task.
+     *
+     * @return HasMany<ProjectDocument, $this>
+     */
+    public function documents(): HasMany
+    {
+        return $this->hasMany(ProjectDocument::class);
     }
 
     /**
