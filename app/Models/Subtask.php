@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Concerns\SendsLiveUpdates;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -18,6 +19,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property CarbonImmutable|null $completed_at
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
+ * @property-read User|null $assignee
  * @property-read Task $task
  */
 #[Fillable(['title', 'assignee_id', 'due_date', 'position', 'completed_at'])]
@@ -43,6 +45,20 @@ class Subtask extends Model
         });
 
         static::deleted(fn (Subtask $subtask) => $subtask->task->recordActivity('subtask_removed', ['title' => $subtask->title]));
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function assignee(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'assignee_id');
+    }
+
+    /** @return Builder<static> */
+    public static function openAssignments(): Builder
+    {
+        return static::query()->whereNotNull('assignee_id')->whereNull('completed_at')
+            ->whereHas('task', fn ($query) => $query->where('needs_triage', false)->whereNull('completed_at')
+                ->whereHas('project', fn ($projects) => $projects->active()->whereHas('team')));
     }
 
     /**

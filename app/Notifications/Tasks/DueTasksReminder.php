@@ -2,6 +2,7 @@
 
 namespace App\Notifications\Tasks;
 
+use App\Models\Subtask;
 use App\Models\Task;
 use Carbon\CarbonImmutable;
 use Illuminate\Bus\Queueable;
@@ -22,8 +23,9 @@ class DueTasksReminder extends Notification implements ShouldQueue
      * Create a new notification instance.
      *
      * @param  Collection<int, Task>  $tasks  Tasks due today or earlier, soonest first.
+     * @param  Collection<int, Subtask>  $subtasks
      */
-    public function __construct(public Collection $tasks)
+    public function __construct(public Collection $tasks, public Collection $subtasks = new Collection)
     {
         //
     }
@@ -45,9 +47,9 @@ class DueTasksReminder extends Notification implements ShouldQueue
     {
         $today = today();
 
-        /** @var array{0: Collection<int, Task>, 1: Collection<int, Task>} $groups */
-        $groups = $this->tasks->partition(fn (Task $task) => $task->due_date !== null && $task->due_date->lt($today));
-        [$overdue, $dueToday] = $groups;
+        // Keep the two Eloquent collections separate when queueing, since IDs may overlap.
+        $items = $this->tasks->toBase()->concat($this->subtasks)->sortBy('due_date');
+        [$overdue, $dueToday] = $items->partition(fn (Task|Subtask $task) => $task->due_date !== null && $task->due_date->lt($today));
 
         $message = (new MailMessage)
             ->subject($this->subject($overdue->count(), $dueToday->count()))
@@ -56,17 +58,19 @@ class DueTasksReminder extends Notification implements ShouldQueue
         if ($overdue->isNotEmpty()) {
             $message->line('**'.__('Overdue (:count)', ['count' => $overdue->count()]).'**');
 
-            $overdue->each(fn (Task $task) => $message->line($this->describe($task, $today)));
+            $overdue->each(fn (Task|Subtask $task) => $message->line($this->describe($task, $today)));
         }
 
         if ($dueToday->isNotEmpty()) {
             $message->line('**'.__('Due today (:count)', ['count' => $dueToday->count()]).'**');
 
-            $dueToday->each(fn (Task $task) => $message->line($this->describe($task, $today)));
+            $dueToday->each(fn (Task|Subtask $task) => $message->line($this->describe($task, $today)));
         }
 
-        /** @var Task $first */
-        $first = $this->tasks->first();
+        $first = $this->tasks->first() ?? $this->subtasks->first()?->task;
+        if (! $first) {
+            return $message;
+        }
 
         return $message->action(__('Open dashboard'), route('dashboard', $first->project->team));
     }
@@ -87,7 +91,7 @@ class DueTasksReminder extends Notification implements ShouldQueue
     /**
      * A task as a linked list item with its project and how late it is.
      */
-    private function describe(Task $task, CarbonImmutable $today): string
+    private function describe(Task|Subtask $task, CarbonImmutable $today): string
     {
         $days = (int) $task->due_date?->diffInDays($today);
 
@@ -97,6 +101,9 @@ class DueTasksReminder extends Notification implements ShouldQueue
             default => __('due :days days ago', ['days' => $days]),
         };
 
-        return sprintf('- [%s](%s) · %s · %s', e($task->title), $task->url(), e($task->project->name), $when);
+        $parent = $task instanceof Subtask ? $task->task : $task;
+        $title = $task instanceof Subtask ? $parent->title.' / '.$task->title : $task->title;
+
+        return sprintf('- [%s](%s) · %s · %s', e($title), $parent->url(), e($parent->project->name), $when);
     }
 }

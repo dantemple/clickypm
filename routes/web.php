@@ -6,6 +6,7 @@ use App\Http\Controllers\AvatarController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\GitHubWebhookController;
 use App\Http\Controllers\HomeController;
+use App\Http\Controllers\MyWorkController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\Projects\ApprovalController;
 use App\Http\Controllers\Projects\ArchivedProjectController;
@@ -45,6 +46,7 @@ Route::prefix('{current_team}')
     ->scopeBindings()
     ->group(function () {
         Route::get('dashboard', DashboardController::class)->name('dashboard');
+        Route::get('my-work', MyWorkController::class)->name('myWork');
         Route::get('search', SearchController::class)->middleware('throttle:60,1')->name('search');
         Route::get('activity', ActivityController::class)->name('activity');
         Route::get('timeline', TimelineController::class)->name('timeline');

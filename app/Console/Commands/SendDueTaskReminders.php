@@ -2,8 +2,8 @@
 
 namespace App\Console\Commands;
 
+use App\Models\Subtask;
 use App\Models\Task;
-use App\Models\User;
 use App\Notifications\Tasks\DueTasksReminder;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
@@ -41,25 +41,28 @@ class SendDueTaskReminders extends Command
             ->orderBy('id')
             ->get();
 
+        $subtasks = Subtask::openAssignments()->whereDate('due_date', '<=', today())
+            ->with(['task.project.team', 'assignee'])->orderBy('due_date')->orderBy('id')->get();
+        $byUser = $tasks->groupBy('assignee_id');
+        $checklists = $subtasks->groupBy('assignee_id');
         $sent = 0;
 
-        /** @var Collection<int, Task> $assigned */
-        foreach ($tasks->groupBy('assignee_id') as $assigned) {
-            /** @var User $user */
-            $user = $assigned->first()->assignee;
-
-            if (! $user->reminder_emails) {
+        foreach ($byUser->keys()->concat($checklists->keys())->unique() as $id) {
+            $assigned = $byUser->get($id, new Collection);
+            $items = $checklists->get($id, new Collection);
+            $user = $assigned->first()->assignee ?? $items->first()?->assignee;
+            if (! $user?->reminder_emails) {
                 continue;
             }
 
-            // People removed from a workspace can still be named on its tasks.
+            // Membership may have changed since assignment. Clients cannot tick subtasks.
             $visible = $assigned->filter(fn (Task $task) => $user->can('view', $task->project))->values();
-
-            if ($visible->isEmpty()) {
+            $open = $items->filter(fn (Subtask $item) => $user->can('update', $item->task->project))->values();
+            if ($visible->isEmpty() && $open->isEmpty()) {
                 continue;
             }
 
-            $user->notify(new DueTasksReminder($visible));
+            $user->notify(new DueTasksReminder($visible, $open));
             $sent++;
         }
 

@@ -7,6 +7,8 @@ const WORKSPACE_PROPS = [
     'projects',
     'projectStats',
     'myTasks',
+    'work',
+    'panel',
     'myTaskStats',
     'clientWork',
     'trashedProjects',
@@ -49,6 +51,7 @@ const TASK_LEVEL_PROPS = [
 
 /** Props of the open task's panel. */
 const TASK_PROPS = [
+    'panel',
     'comments',
     'subtasks',
     'attachments',
