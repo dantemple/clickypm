@@ -18,6 +18,8 @@ Schedule::command('tasks:send-due-reminders')
     ->onOneServer()
     ->description('Email everyone their tasks that are due today or overdue');
 
+Schedule::command('documents:send-renewal-reminders')->dailyAt('08:00')->onOneServer();
+
 // Empty the trash: projects and tasks deleted more than 30 days ago go for good.
 Schedule::command('model:prune', ['--model' => [Project::class, Task::class]])
     ->daily()

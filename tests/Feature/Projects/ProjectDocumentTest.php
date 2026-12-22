@@ -11,6 +11,7 @@ use App\Models\ProjectView;
 use App\Models\Task;
 use App\Models\Team;
 use App\Models\User;
+use App\Notifications\DocumentRenewal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
@@ -222,5 +223,169 @@ class ProjectDocumentTest extends TestCase
         $this->project->forceDelete();
         $this->assertModelMissing($document);
         Storage::disk('local')->assertMissing($document->path);
+    }
+
+    public function test_organising_files_preserves_original_names_and_other_bulk_fields(): void
+    {
+        $this->actingAs($this->owner);
+        $url = route('projects.document-labels.store', [$this->team, $this->project]);
+        foreach (['category' => 'Insurance', 'tag' => 'Renewable'] as $kind => $name) {
+            $this->post($url, compact('kind', 'name') + ['color' => '#112233', 'icon' => 'shield'])->assertSessionHasNoErrors();
+        }
+        [$category,$tag] = $this->project->documentLabels()->orderBy('id')->get();
+        $this->post($this->url('store'), ['files' => [UploadedFile::fake()->create('original.pdf', 1)], 'category_id' => $category->id, 'tag_ids' => [$tag->id]])->assertSessionHasNoErrors();
+        $first = $this->project->documents()->firstOrFail();
+        $this->assertSame($category->id, $first->category_id);
+        $this->assertSame([$tag->id], $first->tags->modelKeys());
+        $second = $this->document();
+        $this->patch($this->url('bulk'), ['ids' => [$first->id], 'display_name' => 'Public liability', 'expires_on' => '2028-06-01'])->assertSessionHasNoErrors();
+        $this->patch($this->url('bulk'), ['ids' => [$first->id, $second->id], 'category_id' => $category->id, 'tag_mode' => 'add', 'tag_ids' => [$tag->id]])->assertSessionHasNoErrors();
+        $this->assertSame('original.pdf', $first->refresh()->name);
+        $this->assertSame('Public liability', $first->display_name);
+        $this->assertSame('2028-06-01', $first->expires_on->toDateString());
+        $this->assertSame([$tag->id], $second->tags->modelKeys());
+        $this->patch($this->url('bulk'), ['ids' => [$second->id], 'tag_mode' => 'remove', 'tag_ids' => [$tag->id]])->assertSessionHasNoErrors();
+        $this->assertEmpty($second->refresh()->tags);
+        $this->delete(route('projects.document-labels.destroy', [$this->team, $this->project, $category]))->assertRedirect();
+        $this->assertNull($first->refresh()->category_id);
+        $this->assertSame([$tag->id], $first->tags->modelKeys());
+    }
+
+    public function test_clients_only_receive_labels_on_shared_files_and_no_reminder_settings(): void
+    {
+        $shared = $this->document(shared: true);
+        $private = $this->document();
+        foreach ([$shared, $private] as $doc) {
+            $label = $this->project->documentLabels()->create(['kind' => 'category', 'name' => $doc->id.' label', 'color' => '#abcdef']);
+            $doc->update(['category_id' => $label->id, 'expires_on' => '2028-01-01', 'remind_user_id' => $this->owner->id, 'remind_days' => 7]);
+        }
+        $props = $this->actingAs($this->client)->get(route('projects.views.show', [$this->team, $this->project, $this->view]))->assertOk()->inertiaProps();
+        $this->assertSame([$shared->category_id], array_column($props['documentLabels'], 'id'));
+        $this->assertArrayNotHasKey('remind_user_id', $props['documents'][0]);
+        $this->patch($this->url('bulk'), ['ids' => [$shared->id], 'display_name' => 'changed'])->assertForbidden();
+        $this->post(route('projects.document-labels.store', [$this->team, $this->project]))->assertForbidden();
+    }
+
+    public function test_labels_documents_and_recipients_are_scoped(): void
+    {
+        $other = Project::factory()->for($this->team)->create();
+        $label = $other->documentLabels()->create(['kind' => 'category', 'name' => 'Private', 'color' => '#abcdef']);
+        $foreign = ProjectDocument::store($other, UploadedFile::fake()->create('other.pdf', 1), $this->owner);
+        $doc = $this->document();
+        $this->actingAs($this->owner);
+        $this->patch($this->url('bulk'), ['ids' => [$doc->id], 'category_id' => $label->id, 'remind_user_id' => $this->client->id, 'remind_days' => 7])->assertSessionHasErrors(['category_id', 'remind_user_id']);
+        $this->patch($this->url('bulk'), ['ids' => [$doc->id, $foreign->id], 'expires_on' => '2028-01-01'])->assertNotFound();
+        $this->assertNull($doc->refresh()->expires_on);
+        $this->delete(route('projects.document-labels.destroy', [$this->team, $this->project, $label]))->assertNotFound();
+    }
+
+    public function test_document_view_saves_filters_and_sort_order(): void
+    {
+        $settings = ['kind' => 'pdf', 'source' => 'document', 'sort' => 'expiry', 'category' => 0, 'expiry' => '30', 'tags' => []];
+        $url = route('projects.views.update', [$this->team, $this->project, $this->view]);
+        $this->actingAs($this->owner)->patch($url, ['settings' => ['library' => $settings]])->assertSessionHasNoErrors();
+        $this->assertEquals($settings, $this->view->refresh()->settings['library']);
+        $this->patch($url, ['settings' => ['library' => ['expiry' => 'invalid']]])->assertSessionHasErrors('settings.library.expiry');
+    }
+
+    public function test_renewal_email_is_sent_once_per_schedule_and_new_expiry_rearms_it(): void
+    {
+        $this->travelTo(now()->startOfDay());
+        $doc = $this->document();
+        $this->actingAs($this->owner);
+        $data = ['ids' => [$doc->id], 'remind_days' => 14, 'remind_user_id' => $this->owner->id];
+        $this->patch($this->url('bulk'), $data)->assertSessionHasErrors('expires_on');
+        $this->patch($this->url('bulk'), $data + ['expires_on' => today()->addDays(15)->toDateString()])->assertSessionHasNoErrors();
+        $this->artisan('documents:send-renewal-reminders')->assertSuccessful();
+        Notification::assertNothingSent();
+        $this->travel(1)->day();
+        $this->artisan('documents:send-renewal-reminders')->assertSuccessful();
+        $this->artisan('documents:send-renewal-reminders')->assertSuccessful();
+        Notification::assertSentToTimes($this->owner, DocumentRenewal::class, 1);
+        $this->assertNotNull($doc->refresh()->reminded_at);
+        $email = Notification::sent($this->owner, DocumentRenewal::class)->first()->toMail($this->owner);
+        $this->assertSame(route('projects.views.show', [$this->team, $this->project, $this->view, 'document' => $doc->id]), $email->actionUrl);
+        $this->assertStringContainsString($doc->name, $email->render()->toHtml());
+        $this->assertStringContainsString($doc->expires_on->toFormattedDateString(), $email->render()->toHtml());
+        $this->patch($this->url('bulk'), ['ids' => [$doc->id], 'expires_on' => today()->addDays(5)->toDateString()])->assertSessionHasNoErrors();
+        $this->artisan('documents:send-renewal-reminders')->assertSuccessful();
+        Notification::assertSentToTimes($this->owner, DocumentRenewal::class, 2);
+        $this->patch($this->url('bulk'), ['ids' => [$doc->id], 'expires_on' => null])->assertSessionHasNoErrors();
+        $this->assertNull($doc->refresh()->remind_days);
+        $this->assertNull($doc->remind_user_id);
+    }
+
+    public function test_expired_archived_and_inaccessible_documents_do_not_send(): void
+    {
+        $data = ['renewal_mode' => 'both', 'remind_days' => 30, 'remind_user_id' => $this->owner->id];
+        $this->document()->update($data + ['expires_on' => today()->subDay()]);
+        $doc = $this->document();
+        $doc->update($data + ['expires_on' => today()]);
+        $this->project->forceFill(['archived_at' => now()])->save();
+        $this->artisan('documents:send-renewal-reminders')->assertSuccessful();
+        $this->project->forceFill(['archived_at' => null])->save();
+        $doc->update(['remind_user_id' => $this->client->id]);
+        $this->artisan('documents:send-renewal-reminders')->assertSuccessful();
+        Notification::assertNothingSent();
+        $this->assertDatabaseCount('document_renewals', 0);
+    }
+
+    public function test_automatic_renewal_tasks_link_both_ways_and_run_once_per_expiry(): void
+    {
+        $this->project->update(['hidden_from_clients' => false]);
+        $doc = $this->document('Private policy.pdf');
+        $this->actingAs($this->owner);
+        $expiry = today()->addDays(8);
+        $data = ['ids' => [$doc->id], 'notes' => 'Internal broker reference', 'renewal_mode' => 'task', 'remind_user_id' => $this->owner->id, 'remind_days' => 7, 'expires_on' => $expiry->toDateString()];
+        $this->patch($this->url('bulk'), $data)->assertSessionHasNoErrors();
+        $this->artisan('documents:send-renewal-reminders')->assertSuccessful();
+        $this->assertCount(0, $doc->renewalTasks()->get());
+        $this->travel(1)->day();
+        $this->artisan('documents:send-renewal-reminders')->assertSuccessful();
+        $this->artisan('documents:send-renewal-reminders')->assertSuccessful();
+        Notification::assertNothingSent();
+        $task = $doc->renewalTasks()->sole();
+        $this->assertSame($expiry->toDateString(), $task->due_date->toDateString());
+        $this->assertSame($this->owner->id, $task->assignee_id);
+        $this->assertSame($this->project->id, $task->project_id);
+        $this->assertStringNotContainsString('Private policy', $task->title);
+        $this->assertNull($task->description);
+        $file = $this->files($this->owner)[0];
+        $this->assertSame($task->id, $file['renewals'][0]['id']);
+        $this->assertSame('Internal broker reference', $file['notes']);
+        $url = route('projects.views.show', [$this->team, $this->project, $this->view, 'task' => $task->id]);
+        $this->get($url)->assertInertia(fn ($page) => $page->where('renewalDocument.name', $doc->name));
+        $this->actingAs($this->client)->get($url)->assertInertia(fn ($page) => $page->where('renewalDocument', null));
+        $doc->update(['shared_with_clients' => true]);
+        $shared = $this->files($this->client)[0];
+        foreach (['notes', 'renewals', 'renewal_mode', 'remind_user_id'] as $key) {
+            $this->assertArrayNotHasKey($key, $shared);
+        }
+
+        $doc->update(['renewal_mode' => 'both', 'remind_days' => 30]);
+        $this->artisan('documents:send-renewal-reminders')->assertSuccessful();
+        Notification::assertSentToTimes($this->owner, DocumentRenewal::class, 1);
+        $this->assertSame(1, $doc->renewalTasks()->count());
+        $this->actingAs($this->owner)->patch($this->url('bulk'), ['ids' => [$doc->id], 'expires_on' => today()->addDays(20)->toDateString()])->assertSessionHasNoErrors();
+        $this->artisan('documents:send-renewal-reminders')->assertSuccessful();
+        $this->assertSame(2, $doc->renewalTasks()->count());
+        Notification::assertSentToTimes($this->owner, DocumentRenewal::class, 2);
+        $doc->renewalTasks()->first()->delete();
+        $this->artisan('documents:send-renewal-reminders')->assertSuccessful();
+        $this->assertSame(1, $doc->renewalTasks()->count());
+        $this->assertTrue($this->files($this->owner)[0]['task_generated']);
+    }
+
+    public function test_document_pdf_bytes_obey_sharing_and_cannot_be_requested_for_other_formats(): void
+    {
+        $doc = $this->document();
+        $url = $this->files($this->owner)[0]['pdf_url'];
+        $this->get($url)->assertOk()->assertDownload($doc->name)->assertHeader('Content-Type', 'application/pdf')->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->actingAs($this->client)->get($url)->assertForbidden();
+        $doc->update(['shared_with_clients' => true]);
+        $this->get($url)->assertOk();
+        $doc->update(['mime_type' => 'text/html']);
+        $this->get($url)->assertNotFound();
+        $this->assertNull($this->files($this->owner)[0]['pdf_url']);
     }
 }

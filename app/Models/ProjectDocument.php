@@ -9,7 +9,10 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
@@ -25,16 +28,45 @@ use RuntimeException;
  * @property string $name
  * @property string|null $mime_type
  * @property int $size
+ * @property string|null $display_name
+ * @property int|null $category_id
+ * @property CarbonImmutable|null $expires_on
+ * @property int|null $remind_user_id
+ * @property int|null $remind_days
+ * @property CarbonImmutable|null $reminded_at
+ * @property string $renewal_mode
+ * @property string|null $notes
  * @property bool $shared_with_clients
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
  * @property-read Project $project
  * @property-read User|null $user
  */
-#[Fillable(['user_id', 'disk', 'path', 'name', 'mime_type', 'size', 'shared_with_clients'])]
+#[Fillable(['user_id', 'disk', 'path', 'name', 'mime_type', 'size', 'shared_with_clients', 'display_name', 'category_id', 'expires_on', 'remind_user_id', 'remind_days', 'notes', 'renewal_mode'])]
 class ProjectDocument extends Model
 {
     use SendsLiveUpdates, ServesStoredFile;
+
+    /** Includes previous runs even when the task has been deleted or moved. */
+    public static function renewalForExpiry(): QueryBuilder
+    {
+        return DB::table('document_renewals')
+            ->whereColumn('document_renewals.document_id', 'project_documents.id')
+            ->whereRaw('date(document_renewals.expires_on) = date(project_documents.expires_on)');
+    }
+
+    /** @return BelongsToMany<Task, $this> */
+    public function renewalTasks(): BelongsToMany
+    {
+        return $this->belongsToMany(Task::class, 'document_renewals', 'document_id', 'task_id')
+            ->withPivot('expires_on')->orderByPivot('expires_on', 'desc');
+    }
+
+    /** @return BelongsToMany<DocumentLabel, $this> */
+    public function tags(): BelongsToMany
+    {
+        return $this->belongsToMany(DocumentLabel::class, 'document_tags', 'document_id', 'tag_id');
+    }
 
     /**
      * Bootstrap the model and its traits.
@@ -105,6 +137,8 @@ class ProjectDocument extends Model
     {
         return [
             'shared_with_clients' => 'boolean',
+            'expires_on' => 'immutable_date',
+            'reminded_at' => 'immutable_datetime',
         ];
     }
 

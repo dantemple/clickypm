@@ -109,6 +109,13 @@ class ProjectViewController extends Controller
             'tasks' => fn () => $tasks(false),
             'requests' => fn () => $tasks(true),
             // Every file in the project, for the Documents view only.
+            'documentLabels' => fn () => $view->type !== ViewType::Documents ? [] :
+                $project->documentLabels()->when($isClient, function ($labels) use ($project) {
+                    $shared = $project->documents()->visibleTo(true);
+                    $labels->where(fn ($query) => $query
+                        ->whereIn('id', (clone $shared)->select('category_id'))
+                        ->orWhereIn('id', (clone $shared)->join('document_tags', 'document_tags.document_id', '=', 'project_documents.id')->select('tag_id')));
+                })->orderBy('name')->get(['id', 'name', 'kind', 'color', 'icon']),
             'documents' => fn () => $view->type === ViewType::Documents
                 ? (new ProjectFiles($project->setRelation('team', $current_team), $user, $isClient))->all()
                 : [],
@@ -121,6 +128,21 @@ class ProjectViewController extends Controller
                     ->get()
                     ->map->toDependencyData()
                 : [],
+            'renewalDocument' => function () use ($openTask, $project, $current_team, $isClient) {
+                if (! $openTask || $isClient) {
+                    return null;
+                }
+                $document = $project->documents()->whereHas('renewalTasks', fn ($tasks) => $tasks->whereKey($openTask->id))->first();
+                if (! $document) {
+                    return null;
+                }
+                $library = $project->views->firstWhere('type', ViewType::Documents);
+
+                return [
+                    'name' => $document->display_name ?? $document->name,
+                    'url' => $library ? route('projects.views.show', [$current_team, $project, $library, 'document' => $document->id]) : route('projects.documents.download', [$current_team, $project, $document]),
+                ];
+            },
             'openTaskId' => $openTask?->id,
             'approval' => $current_team->hasFeature(TeamFeature::Approvals) ? $openTask?->approval : null,
             'sourceComment' => function () use ($openTask, $user, $isClient, $project) {
@@ -228,6 +250,14 @@ class ProjectViewController extends Controller
         $validated = $request->validate([
             'name' => ['sometimes', 'string', 'max:100'],
             'settings' => ['sometimes', 'array'],
+            'settings.library' => ['sometimes', Rule::prohibitedIf($view->type !== ViewType::Documents), 'array:category,tags,kind,source,expiry,sort'],
+            'settings.library.category' => ['nullable', 'integer', 'min:0'],
+            'settings.library.tags' => ['array', 'max:100'],
+            'settings.library.tags.*' => ['integer', 'min:1', 'distinct'],
+            'settings.library.kind' => [Rule::in(['any', 'image', 'pdf', 'word', 'sheet', 'slides', 'video', 'archive', 'other'])],
+            'settings.library.source' => [Rule::in(['any', 'document', 'attachment', 'screenshot'])],
+            'settings.library.expiry' => [Rule::in(['any', 'expired', '30', '60', '90', 'none', 'active'])],
+            'settings.library.sort' => [Rule::in(['newest', 'oldest', 'name', 'size', 'expiry', 'category'])],
             'settings.show_closed' => ['sometimes', 'boolean'],
             'settings.zoom' => ['sometimes', Rule::in(['day', 'week', 'month'])],
             'settings.group_by' => ['sometimes', Rule::in([

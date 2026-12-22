@@ -33,6 +33,8 @@ class DuplicateProject
             }
             foreach ($source->views as $view) {
                 $settings = $view->settings;
+                // The copy has no documents or document labels.
+                unset($settings['library']['category'], $settings['library']['tags']);
                 // The new tasks have no assignees or deadlines. Carrying
                 // these filters across could hide the entire project.
                 unset($settings['filters']['assignees'], $settings['filters']['due']);

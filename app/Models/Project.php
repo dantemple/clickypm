@@ -151,6 +151,12 @@ class Project extends Model
         return $this->hasMany(Task::class);
     }
 
+    /** @return HasMany<DocumentLabel, $this> */
+    public function documentLabels(): HasMany
+    {
+        return $this->hasMany(DocumentLabel::class);
+    }
+
     /**
      * Files kept with the project itself rather than on a task.
      *

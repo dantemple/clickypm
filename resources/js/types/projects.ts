@@ -44,7 +44,31 @@ export type TaskFilters = {
     due?: DueFilter | null;
 };
 
+export type DocumentLabel = Tag & {
+    kind: 'category' | 'tag';
+    icon: string | null;
+};
+
+export type LibrarySettings = {
+    category: number | null;
+    tags: number[];
+    source: 'any' | 'document' | 'attachment' | 'screenshot';
+    kind:
+        | 'any'
+        | 'image'
+        | 'pdf'
+        | 'word'
+        | 'sheet'
+        | 'slides'
+        | 'video'
+        | 'archive'
+        | 'other';
+    expiry: 'any' | 'none' | 'expired' | '30' | '60' | '90' | 'active';
+    sort: 'newest' | 'oldest' | 'name' | 'expiry' | 'size' | 'category';
+};
+
 export type ViewSettings = {
+    library?: Partial<LibrarySettings>;
     show_closed: boolean;
     filters?: TaskFilters;
     group_by?: GroupBy;
@@ -203,6 +227,24 @@ export type Attachment = {
 
 /** A file in the Documents view, wherever in the project it came from. */
 export type ProjectFile = {
+    pdf_url?: string | null;
+    notes?: string | null;
+    task_generated?: boolean;
+    renewal_mode?: 'email' | 'task' | 'both';
+    renewals?: {
+        id: number;
+        number: number;
+        title: string;
+        expires_on: string;
+        done: boolean;
+    }[];
+    original_name?: string;
+    category_id?: number | null;
+    tag_ids?: number[];
+    expires_on?: string | null;
+    remind_user_id?: number | null;
+    remind_days?: number | null;
+    reminded_at?: string | null;
     id: string;
     source: 'document' | 'attachment' | 'screenshot';
     /** Set for the project's own documents, which can be shared and deleted. */

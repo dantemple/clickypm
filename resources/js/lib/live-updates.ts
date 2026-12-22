@@ -29,6 +29,7 @@ const PROJECT_PROPS = [
     'dependencies',
     'members',
     'documents',
+    'documentLabels',
 ];
 
 /**
@@ -53,6 +54,7 @@ const TASK_PROPS = [
     'activity',
     'githubLinks',
     'sourceComment',
+    'renewalDocument',
     'approval',
 ];
 

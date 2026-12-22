@@ -32,6 +32,8 @@ class MoveProject
 
             $this->carryCustomFields($project, $destination, $taskIds);
             $this->unassignNonMembers($destination, $taskIds);
+            $project->documents()->whereNotIn('remind_user_id', $destination->members()->wherePivot('role', '!=', 'client')->select('users.id'))
+                ->update(['remind_user_id' => null, 'remind_days' => null, 'reminded_at' => null, 'renewal_mode' => 'email']);
 
             $project->forceFill([
                 'team_id' => $destination->id,

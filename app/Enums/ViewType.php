@@ -42,7 +42,6 @@ enum ViewType: string
                 'zoom' => 'week',
                 'show_closed' => true,
             ],
-            // Shows files rather than tasks, so there's nothing to set up.
             self::Documents => [
                 'show_closed' => true,
             ],

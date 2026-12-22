@@ -9,7 +9,10 @@ use App\Models\ProjectDocument;
 use App\Models\Team;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -22,14 +25,86 @@ class ProjectDocumentController extends Controller
     {
         Gate::authorize('update', $project);
 
-        $request->validate([
+        $data = $request->validate([
+            ...$this->classificationRules($project),
             'files' => ['required', 'array', 'max:10'],
             'files.*' => ['file', 'max:'.Attachment::MAX_KILOBYTES],
         ]);
 
         foreach ($request->file('files') as $file) {
-            ProjectDocument::store($project, $file, $request->user());
+            $document = ProjectDocument::store($project, $file, $request->user());
+            if (isset($data['category_id'])) {
+                $document->category_id = $data['category_id'];
+            }
+            if (! empty($data['tag_ids'])) {
+                $document->tags()->sync($data['tag_ids']);
+            }
+            $document->save();
         }
+
+        return back();
+    }
+
+    /** @return array<string,array<int,mixed>> */
+    private function classificationRules(Project $project): array
+    {
+        $label = fn (string $kind) => Rule::exists('document_labels', 'id')->where('project_id', $project->id)->where('kind', $kind);
+
+        return [
+            'category_id' => ['nullable', 'integer', $label('category')],
+            'tag_ids' => ['array', 'max:100'],
+            'tag_ids.*' => ['integer', 'distinct', $label('tag')],
+        ];
+    }
+
+    /** Apply only the fields selected in the editor, including explicit clears. */
+    public function bulk(Request $request, Team $current_team, Project $project): RedirectResponse
+    {
+        Gate::authorize('update', $project);
+        $data = $request->validate([
+            'ids' => ['required', 'array', 'min:1', 'max:500'],
+            'ids.*' => ['integer', 'distinct'],
+            'notes' => [Rule::prohibitedIf(count($request->array('ids')) !== 1), 'nullable', 'string', 'max:5000'],
+            'renewal_mode' => ['sometimes', 'required', Rule::in(['email', 'task', 'both'])],
+            'display_name' => [Rule::prohibitedIf(count($request->array('ids')) !== 1), 'nullable', 'string', 'max:255'],
+            ...$this->classificationRules($project),
+            'tag_mode' => ['required_with:tag_ids', Rule::in(['add', 'remove', 'replace'])],
+            'expires_on' => ['nullable', 'date_format:Y-m-d'],
+            'remind_days' => ['required_with:remind_user_id', 'nullable', 'integer', Rule::in([1, 7, 14, 30, 60, 90])],
+            'remind_user_id' => ['required_with:remind_days', 'nullable', 'integer', Rule::exists('team_members', 'user_id')->where('team_id', $current_team->id)->whereNot('role', 'client')],
+        ]);
+
+        DB::transaction(function () use ($data, $project) {
+            $documents = $project->documents()->whereKey($data['ids'])->orderBy('id')->lockForUpdate()->get();
+            abort_unless($documents->count() === count($data['ids']), 404);
+            foreach ($documents as $document) {
+                $document->fill(array_intersect_key($data, array_flip(['category_id', 'display_name', 'expires_on', 'notes', 'renewal_mode'])));
+                if (array_key_exists('remind_days', $data) || array_key_exists('remind_user_id', $data)) {
+                    $document->remind_days = $data['remind_days'] ?? null;
+                    $document->remind_user_id = $data['remind_user_id'] ?? null;
+                }
+                if (! $document->expires_on) {
+                    if (isset($data['remind_days'])) {
+                        throw ValidationException::withMessages(['expires_on' => 'Set an expiry date before adding a reminder.']);
+                    }
+                    $document->remind_days = $document->remind_user_id = null;
+                }
+                if (! $document->remind_days) {
+                    $document->renewal_mode = 'email';
+                }
+                if ($document->isDirty(['expires_on', 'remind_days', 'remind_user_id'])) {
+                    $document->reminded_at = null;
+                }
+                if (isset($data['tag_ids'])) {
+                    match ($data['tag_mode'] ?? 'replace') {
+                        'add' => $document->tags()->syncWithoutDetaching($data['tag_ids']),
+                        'remove' => $document->tags()->detach($data['tag_ids']),
+                        default => $document->tags()->sync($data['tag_ids']),
+                    };
+                }
+                $document->save();
+            }
+        });
 
         return back();
     }
@@ -52,7 +127,7 @@ class ProjectDocumentController extends Controller
     {
         $this->authorizeOpening($request, $current_team, $project, $document);
 
-        return $document->downloadResponse();
+        return $request->boolean('pdf') ? $document->pdfResponse() : $document->downloadResponse();
     }
 
     /**
