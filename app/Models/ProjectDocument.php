@@ -4,12 +4,14 @@ namespace App\Models;
 
 use App\Concerns\SendsLiveUpdates;
 use App\Concerns\ServesStoredFile;
+use App\Concerns\Trashable;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +24,12 @@ use RuntimeException;
  * only until someone shares it with the project's clients.
  *
  * @property int $id
+ * @property int $version
+ * @property CarbonImmutable|null $version_uploaded_at
+ * @property CarbonImmutable|null $archived_at
+ * @property CarbonImmutable|null $deleted_at
+ * @property bool $restricted
+ * @property int|null $restricted_by
  * @property int $project_id
  * @property int|null $user_id
  * @property string $disk
@@ -48,7 +56,58 @@ use RuntimeException;
 #[Fillable(['user_id', 'disk', 'path', 'name', 'mime_type', 'size', 'shared_with_clients', 'display_name', 'category_id', 'expires_on', 'remind_user_id', 'remind_days', 'notes', 'renewal_mode'])]
 class ProjectDocument extends Model
 {
-    use SendsLiveUpdates, ServesStoredFile;
+    use SendsLiveUpdates, ServesStoredFile, Trashable;
+
+    // Recheck access on every request, even when the disk supports temporary URLs.
+    public function usesSignedUrls(): bool
+    {
+        return false;
+    }
+
+    /** @return HasMany<DocumentVersion,$this> */
+    public function versions(): HasMany
+    {
+        return $this->hasMany(DocumentVersion::class, 'document_id')->orderByDesc('version');
+    }
+
+    /** @return HasMany<DocumentEvent,$this> */
+    public function events(): HasMany
+    {
+        return $this->hasMany(DocumentEvent::class, 'document_id')->latest('id');
+    }
+
+    public function record(string $action, ?User $actor = null): void
+    {
+        $this->events()->create(['user_id' => $actor->id ?? auth()->id(), 'action' => $action, 'created_at' => now()]);
+    }
+
+    /** @return BelongsToMany<User,$this> */
+    public function allowedMembers(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'document_members', 'document_id', 'user_id');
+    }
+
+    public function mayManageAccess(User $user, Team $team): bool
+    {
+        return ! $this->restricted || $user->ownsTeam($team) || $this->restricted_by === $user->id;
+    }
+
+    public function mayRead(User $user, Team $team): bool
+    {
+        if (! $user->belongsToTeam($team)) {
+            return false;
+        }
+        if ($user->isClientOf($team)) {
+            return ! $this->restricted && ! $this->archived_at && $this->shared_with_clients;
+        }
+
+        return ! $this->restricted || $user->ownsTeam($team) || $this->allowedMembers()->whereKey($user->id)->exists();
+    }
+
+    public function stopSharing(): void
+    {
+        $this->forceFill(['shared_with_clients' => false, 'link_id' => null, 'link_expires_at' => null]);
+    }
 
     /** @return array{url:string,expires_at:string}|null */
     public function externalLink(): ?array
@@ -89,14 +148,21 @@ class ProjectDocument extends Model
      */
     protected static function booted(): void
     {
-        static::deleted(fn (ProjectDocument $document) => Storage::disk($document->disk)->delete($document->path));
+        static::forceDeleting(function (ProjectDocument $document) {
+            foreach ($document->versions()->get() as $version) {
+                Storage::disk($version->disk)->delete($version->path);
+            }
+            Storage::disk($document->disk)->delete($document->path);
+        });
     }
 
     /**
      * Store an uploaded file with a project. It sits in the project's own
      * directory, so it goes when the project is deleted for good.
+     *
+     * @return array{disk:string,path:string,name:string,mime_type:?string,size:int|false,user_id:int}
      */
-    public static function store(Project $project, UploadedFile $file, User $user): self
+    public static function fileAttributes(Project $project, UploadedFile $file, User $user): array
     {
         $disk = config('filesystems.attachments');
         $path = $file->store(Attachment::directoryFor($project->id).'/documents', $disk);
@@ -104,14 +170,32 @@ class ProjectDocument extends Model
         // Disks don't throw by default; never save a row pointing at nothing.
         throw_unless($path, RuntimeException::class, "Could not store {$file->getClientOriginalName()} on the {$disk} disk.");
 
-        return $project->documents()->create([
+        return [
             'user_id' => $user->id,
             'disk' => $disk,
             'path' => $path,
             'name' => $file->getClientOriginalName(),
             'mime_type' => $file->getMimeType(),
             'size' => $file->getSize(),
-        ]);
+        ];
+    }
+
+    public static function store(Project $project, UploadedFile $file, User $user, bool $restricted = false): self
+    {
+        $attributes = self::fileAttributes($project, $file, $user);
+
+        return DB::transaction(function () use ($project, $attributes, $user, $restricted) {
+            $document = $project->documents()->make($attributes);
+            $document->restricted = $restricted;
+            $document->restricted_by = $restricted ? $user->id : null;
+            $document->save();
+            if ($restricted) {
+                $document->allowedMembers()->attach($user->id);
+            }
+            $document->record($restricted ? 'Uploaded privately' : 'Uploaded document', $user);
+
+            return $document;
+        });
     }
 
     /**
@@ -139,9 +223,13 @@ class ProjectDocument extends Model
      *
      * @param  Builder<ProjectDocument>  $query
      */
-    public function scopeVisibleTo(Builder $query, bool $isClient): void
+    public function scopeVisibleTo(Builder $query, User $user, Team $team): void
     {
-        $query->when($isClient, fn (Builder $query) => $query->where('shared_with_clients', true));
+        if ($user->isClientOf($team)) {
+            $query->whereNull('archived_at')->where('restricted', false)->where('shared_with_clients', true);
+        } elseif (! $user->ownsTeam($team)) {
+            $query->where(fn (Builder $q) => $q->where('restricted', false)->orWhereHas('allowedMembers', fn (Builder $members) => $members->whereKey($user->id)));
+        }
     }
 
     /**
@@ -153,6 +241,7 @@ class ProjectDocument extends Model
     {
         return [
             'shared_with_clients' => 'boolean',
+            'restricted' => 'boolean', 'archived_at' => 'immutable_datetime', 'version_uploaded_at' => 'immutable_datetime',
             'expires_on' => 'immutable_date',
             'reminded_at' => 'immutable_datetime',
             'link_expires_at' => 'immutable_datetime',

@@ -112,8 +112,8 @@ class ProjectDocumentTest extends TestCase
         $this->assertTrue($pdf->refresh()->shared_with_clients);
 
         $this->delete($this->url('destroy', [$pdf]))->assertRedirect();
-        $this->assertModelMissing($pdf);
-        Storage::disk('local')->assertMissing($pdf->path);
+        $this->assertSoftDeleted($pdf);
+        Storage::disk('local')->assertExists($pdf->path);
     }
 
     public function test_files_that_are_too_big_are_refused()
@@ -452,5 +452,96 @@ class ProjectDocumentTest extends TestCase
         $moved = $issue();
         $this->project->forceFill(['team_id' => Team::factory()->create()->id])->save();
         $this->get($moved)->assertNotFound();
+    }
+
+    public function test_replacement_keeps_history_and_completes_only_the_matching_renewal(): void
+    {
+        $this->project->update(['hidden_from_clients' => false]);
+        $doc = $this->document(shared: true);
+        $expiry = today()->addDays(6)->toDateString();
+        $doc->update(['expires_on' => $expiry, 'remind_days' => 7, 'remind_user_id' => $this->owner->id, 'renewal_mode' => 'both', 'notes' => 'Broker']);
+        $this->artisan('documents:send-renewal-reminders')->assertSuccessful();
+        $task = $doc->renewalTasks()->sole();
+        $this->actingAs($this->owner)->post($this->url('link.store', [$doc]), ['hours' => 1])->assertRedirect();
+        $link = $doc->refresh()->externalLink()['url'];
+        $url = $this->url('versions.store', [$doc]);
+        $payload = ['version' => 1, 'expires_on' => today()->addYear()->toDateString()];
+        $pdf = fn () => UploadedFile::fake()->create('next.pdf', 5, 'application/pdf');
+        $this->post($url, [...$payload, 'file' => $pdf(), 'complete_task_id' => -1])->assertSessionHasErrors('complete_task_id');
+        $this->post($url, [...$payload, 'file' => $pdf(), 'complete_task_id' => $task->id])->assertSessionHasNoErrors();
+        $this->assertNotNull($task->refresh()->completed_at);
+        $this->assertNull($doc->refresh()->reminded_at);
+        $this->assertSame('Broker', $doc->notes);
+        $this->assertSame(2, $doc->version);
+        $this->post($url, [...$payload, 'file' => $pdf()])->assertSessionHasErrors('file');
+        $this->assertCount(2, Storage::disk('local')->allFiles());
+        $this->get($link)->assertNotFound();
+        $file = $this->files($this->owner)[0];
+        $this->assertSame('Uploaded version 2', $file['events'][0]['action']);
+        $old = $file['versions'][0];
+        $this->assertSame($expiry, $old['expires_on']);
+        $this->get($old['url'])->assertDownload('brief.pdf');
+        $this->get($this->url('versions.download', [$this->document(), $old['id']]))->assertNotFound();
+        $client = $this->files($this->client)[0];
+        $this->assertArrayNotHasKey('events', $client);
+        $this->assertArrayNotHasKey('versions', $client);
+        $this->get($old['url'])->assertForbidden();
+        $this->get($this->url('download', [$doc]))->assertDownload('next.pdf');
+    }
+
+    public function test_restricted_access_controls_discovery_sharing_reminders_and_trash(): void
+    {
+        $member = User::factory()->create();
+        $this->team->members()->attach($member, ['role' => TeamRole::Member->value]);
+        $member->switchTeam($this->team);
+        $doc = $this->document(shared: true);
+        $doc->update(['expires_on' => today(), 'remind_days' => 7, 'remind_user_id' => $member->id]);
+        $access = $this->url('access', [$doc]);
+        $this->actingAs($this->owner)->post($this->url('link.store', [$doc]), ['hours' => 1])->assertRedirect();
+        $this->patch($access, ['restricted' => true, 'members' => [$this->client->id]])->assertSessionHasErrors('members.0');
+        $this->patch($access, ['restricted' => true, 'members' => [$member->id]])->assertSessionHasNoErrors();
+        $this->assertFalse($doc->refresh()->shared_with_clients);
+        $this->assertNull($doc->link_id);
+        $this->assertFalse($this->files($member)[0]['can_manage_access']);
+        $this->patch($access, ['restricted' => false])->assertForbidden();
+        $this->actingAs($this->owner)->patch($access, ['restricted' => true])->assertSessionHasNoErrors();
+        $this->assertNull($doc->refresh()->remind_user_id);
+        $this->assertEmpty($this->files($member));
+        $this->get($this->url('download', [$doc]))->assertForbidden();
+        $this->get($this->url('preview', [$doc]))->assertForbidden();
+        $this->patch($this->url('bulk'), ['ids' => [$doc->id], 'notes' => 'Changed'])->assertNotFound();
+        $this->post($this->url('link.store', [$doc]), ['hours' => 1])->assertForbidden();
+        $this->delete($this->url('destroy', [$doc]))->assertForbidden();
+        $this->actingAs($this->owner)->delete($this->url('destroy', [$doc]))->assertRedirect();
+        $this->actingAs($member)->post(route('trash.documents.restore', [$this->team, $doc]))->assertForbidden();
+        $this->delete(route('trash.documents.destroy', [$this->team, $doc]))->assertForbidden();
+    }
+
+    public function test_archive_pauses_renewals_and_trash_retains_all_versions_for_thirty_days(): void
+    {
+        $doc = $this->document(shared: true);
+        $path = $doc->path;
+        $doc->update(['expires_on' => today()->addDay(), 'remind_days' => 7, 'remind_user_id' => $this->owner->id]);
+        $this->actingAs($this->owner)->post($this->url('versions.store', [$doc]), ['file' => UploadedFile::fake()->image('new.png'), 'version' => 1])->assertSessionHasNoErrors();
+        $this->patch($this->url('archive', [$doc]), ['archived' => true])->assertRedirect();
+        $this->assertFalse($doc->refresh()->shared_with_clients);
+        $this->artisan('documents:send-renewal-reminders')->assertSuccessful();
+        Notification::assertNothingSent();
+        $this->patch($this->url('archive', [$doc]), ['archived' => false])->assertRedirect();
+        $this->artisan('documents:send-renewal-reminders')->assertSuccessful();
+        Notification::assertSentTo($this->owner, DocumentRenewal::class);
+        $this->delete($this->url('destroy', [$doc]))->assertRedirect();
+        $this->get($this->url('download', [$doc]))->assertNotFound();
+        $restore = route('trash.documents.restore', [$this->team, $doc]);
+        $this->travel(29)->days();
+        $this->post($restore)->assertRedirect();
+        $this->assertSame(1, $doc->refresh()->versions()->count());
+        $this->delete($this->url('destroy', [$doc]))->assertRedirect();
+        $active = $this->document();
+        $this->travel(31)->days();
+        $this->post($restore)->assertGone();
+        $this->artisan('model:prune', ['--model' => [ProjectDocument::class]])->assertSuccessful();
+        $this->assertModelMissing($doc);
+        Storage::disk('local')->assertMissing([$path, $doc->path])->assertExists($active->path);
     }
 }

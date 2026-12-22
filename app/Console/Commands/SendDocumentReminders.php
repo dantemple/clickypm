@@ -21,7 +21,7 @@ class SendDocumentReminders extends Command
     {
         $today = today();
         $failed = false;
-        $documents = ProjectDocument::query()->whereNotNull('remind_user_id')->whereNotNull('remind_days')
+        $documents = ProjectDocument::query()->whereNull('archived_at')->whereNotNull('remind_user_id')->whereNotNull('remind_days')
             ->where('expires_on', '>=', $today->toDateString())->where('expires_on', '<', $today->copy()->addDays(91)->toDateString())
             ->where(fn ($query) => $query
                 ->where(fn ($email) => $email->whereNull('reminded_at')->whereIn('renewal_mode', ['email', 'both']))
@@ -35,7 +35,7 @@ class SendDocumentReminders extends Command
             }
 
             $recipient = $document->project->team->members()->whereKey($document->remind_user_id)->wherePivot('role', '!=', 'client')->first();
-            if (! $recipient) {
+            if (! $recipient || ! $document->mayRead($recipient, $document->project->team)) {
                 continue;
             }
 
@@ -64,7 +64,7 @@ class SendDocumentReminders extends Command
                 ->whereIn('renewal_mode', ['both', 'task'])
                 ->whereHas('project', fn ($query) => $query->active()->where('team_id', $document->project->team_id))
                 ->lockForUpdate()->first();
-            if (! $current) {
+            if (! $current || $current->archived_at || ! $current->mayRead($recipient, $document->project->team)) {
                 return;
             }
 
@@ -76,7 +76,7 @@ class SendDocumentReminders extends Command
 
             // A project task may be visible to clients long after the file
             // stops being shared. Keep the file link in the staff-only panel.
-            $title = $document->project->hidden_from_clients
+            $title = $document->project->hidden_from_clients && ! $current->restricted
                 ? __('Renew :name', ['name' => $current->display_name ?? $current->name])
                 : __('Renew project document #:id', ['id' => $current->id]);
             $task = $create->handle($recipient, $document->project, [
@@ -85,13 +85,14 @@ class SendDocumentReminders extends Command
                 'assignee_id' => $recipient->id,
             ]);
             DB::table('document_renewals')->insert([...$key, 'task_id' => $task->id]);
+            $current->record('Created renewal task');
             $current->touch();
         });
     }
 
     private function sendEmail(ProjectDocument $document, User $recipient): void
     {
-        $claim = ProjectDocument::query()->whereKey($document->id)->whereNull('reminded_at')
+        $claim = ProjectDocument::query()->whereKey($document->id)->whereNull('reminded_at')->whereNull('archived_at')->visibleTo($recipient, $document->project->team)
             ->whereIn('renewal_mode', ['email', 'both'])
             ->whereDate('expires_on', $document->expires_on->toDateString())->where('remind_days', $document->remind_days)->where('remind_user_id', $recipient->id);
         $sentAt = now();

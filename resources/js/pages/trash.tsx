@@ -1,3 +1,7 @@
+import {
+    restore as restoreDocument,
+    destroy as destroyDocument,
+} from '@/routes/trash/documents';
 import { EmptyState } from '@/components/empty-state';
 import { Head, router } from '@inertiajs/react';
 import { Inbox, RotateCcw, Trash2 } from 'lucide-react';
@@ -32,6 +36,11 @@ type TrashedTask = Trashed & {
 type Props = {
     trashedProjects: TrashedProject[];
     trashedTasks: TrashedTask[];
+    trashedDocuments: (Trashed & {
+        id: number;
+        name: string;
+        project: ProjectSummary;
+    })[];
     canManageProjects: boolean;
     trashDays: number;
 };
@@ -52,10 +61,12 @@ function daysLeft(purgeAt: string): string {
 export default function Trash({
     trashedProjects: projects,
     trashedTasks: tasks,
+    trashedDocuments: documents,
     canManageProjects,
     trashDays,
 }: Props) {
-    const empty = projects.length === 0 && tasks.length === 0;
+    const empty =
+        projects.length === 0 && tasks.length === 0 && documents.length === 0;
 
     return (
         <>
@@ -65,8 +76,9 @@ export default function Trash({
                 <div>
                     <h1 className="text-2xl font-semibold">Trash</h1>
                     <p className="text-sm text-muted-foreground">
-                        Deleted projects and tasks stay here for {trashDays}{' '}
-                        days, then they and their files are deleted for good.
+                        Deleted projects, documents and tasks stay here for{' '}
+                        {trashDays} days, then they and their files are deleted
+                        for good.
                     </p>
                 </div>
 
@@ -122,6 +134,45 @@ export default function Trash({
                     </section>
                 )}
 
+                {documents.length > 0 && (
+                    <section className="space-y-3">
+                        <h2 className="font-semibold">Documents</h2>
+                        <ul className="divide-y overflow-hidden rounded-xl border">
+                            {documents.map((doc) => (
+                                <TrashRow
+                                    key={doc.id}
+                                    item={doc}
+                                    title={doc.name}
+                                    color={doc.project.color}
+                                    detail={doc.project.name}
+                                    canManage
+                                    onRestore={() =>
+                                        router.post(
+                                            restoreDocument.url({
+                                                document: doc.id,
+                                            }),
+                                            {},
+                                            visit,
+                                        )
+                                    }
+                                    onDestroy={() =>
+                                        confirm(
+                                            'Permanently delete “' +
+                                                doc.name +
+                                                '” and all its versions? This cannot be undone.',
+                                        ) &&
+                                        router.delete(
+                                            destroyDocument.url({
+                                                document: doc.id,
+                                            }),
+                                            visit,
+                                        )
+                                    }
+                                />
+                            ))}
+                        </ul>
+                    </section>
+                )}
                 {tasks.length > 0 && (
                     <section className="space-y-3">
                         <h2 className="font-semibold">Tasks</h2>

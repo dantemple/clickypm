@@ -157,6 +157,7 @@ export type CustomField = {
 export type CustomFieldValue = string | number | boolean;
 
 export type Member = {
+    isOwner?: boolean;
     id: number;
     name: string;
     email: string | null;
@@ -228,6 +229,22 @@ export type Attachment = {
 
 /** A file in the Documents view, wherever in the project it came from. */
 export type ProjectFile = {
+    version?: number;
+    restricted?: boolean;
+    member_ids?: number[];
+    can_manage_access?: boolean;
+    archived_at?: string | null;
+    versions?: {
+        id: number;
+        version: number;
+        name: string;
+        user: string | null;
+        uploaded_at: string;
+        size: number;
+        expires_on: string | null;
+        url: string;
+    }[];
+    events?: { id: number; action: string; user: string | null; at: string }[];
     external_link?: { url: string; expires_at: string } | null;
     pdf_url?: string | null;
     notes?: string | null;

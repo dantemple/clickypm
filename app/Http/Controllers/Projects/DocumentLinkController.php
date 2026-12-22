@@ -19,9 +19,11 @@ class DocumentLinkController extends Controller
     public function store(Request $request, Team $current_team, Project $project, ProjectDocument $document): RedirectResponse
     {
         Gate::authorize('update', $project);
-        abort_if($project->archived_at !== null, 403);
+        abort_if($project->archived_at !== null || $document->restricted || $document->archived_at !== null, 403);
         $hours = $request->validate(['hours' => ['required', 'integer', Rule::in([1, 24, 168, 720])]])['hours'];
         $document->forceFill(['link_id' => (string) Str::uuid(), 'link_expires_at' => now()->addHours((int) $hours)])->save();
+
+        $document->record('Created external link for '.$hours.' hours');
 
         return back();
     }
@@ -29,6 +31,8 @@ class DocumentLinkController extends Controller
     public function destroy(Team $current_team, Project $project, ProjectDocument $document): RedirectResponse
     {
         Gate::authorize('update', $project);
+        abort_if($document->restricted || $document->archived_at !== null, 403);
+        $document->record('Revoked external link');
         $document->forceFill(['link_id' => null, 'link_expires_at' => null])->save();
 
         return back();
@@ -40,6 +44,7 @@ class DocumentLinkController extends Controller
     {
         abort_unless($request->hasValidSignature(), 404);
         $document = ProjectDocument::where('link_id', $link)
+            ->where('restricted', false)->whereNull('archived_at')
             ->where('link_expires_at', '>', now())
             ->whereHas('project', fn ($query) => $query->active()->whereHas('team'))
             ->firstOrFail();

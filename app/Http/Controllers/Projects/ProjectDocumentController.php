@@ -27,12 +27,13 @@ class ProjectDocumentController extends Controller
 
         $data = $request->validate([
             ...$this->classificationRules($project),
+            'restricted' => ['sometimes', 'boolean'],
             'files' => ['required', 'array', 'max:10'],
             'files.*' => ['file', 'max:'.Attachment::MAX_KILOBYTES],
         ]);
 
         foreach ($request->file('files') as $file) {
-            $document = ProjectDocument::store($project, $file, $request->user());
+            $document = ProjectDocument::store($project, $file, $request->user(), $request->boolean('restricted'));
             if (isset($data['category_id'])) {
                 $document->category_id = $data['category_id'];
             }
@@ -74,10 +75,13 @@ class ProjectDocumentController extends Controller
             'remind_user_id' => ['required_with:remind_days', 'nullable', 'integer', Rule::exists('team_members', 'user_id')->where('team_id', $current_team->id)->whereNot('role', 'client')],
         ]);
 
-        DB::transaction(function () use ($data, $project) {
-            $documents = $project->documents()->whereKey($data['ids'])->orderBy('id')->lockForUpdate()->get();
+        DB::transaction(function () use ($data, $project, $current_team, $request) {
+            $documents = $project->documents()->visibleTo($request->user(), $current_team)->whereNull('archived_at')->whereKey($data['ids'])->orderBy('id')->lockForUpdate()->get();
             abort_unless($documents->count() === count($data['ids']), 404);
             foreach ($documents as $document) {
+                if ($document->restricted && isset($data['remind_user_id']) && ! $document->allowedMembers()->whereKey($data['remind_user_id'])->exists() && $current_team->owner()?->getKey() !== (int) $data['remind_user_id']) {
+                    throw ValidationException::withMessages(['remind_user_id' => 'Choose a team member with access to every selected document.']);
+                }
                 $document->fill(array_intersect_key($data, array_flip(['category_id', 'display_name', 'expires_on', 'notes', 'renewal_mode'])));
                 if (array_key_exists('remind_days', $data) || array_key_exists('remind_user_id', $data)) {
                     $document->remind_days = $data['remind_days'] ?? null;
@@ -95,12 +99,25 @@ class ProjectDocumentController extends Controller
                 if ($document->isDirty(['expires_on', 'remind_days', 'remind_user_id'])) {
                     $document->reminded_at = null;
                 }
+                $changes = [];
+                foreach (['name' => ['display_name'], 'notes' => ['notes'], 'category' => ['category_id'], 'expiry' => ['expires_on'], 'renewal' => ['remind_days', 'remind_user_id', 'renewal_mode']] as $field => $columns) {
+                    if ($document->isDirty($columns)) {
+                        $changes[] = $field;
+                    }
+                }
                 if (isset($data['tag_ids'])) {
+                    $before = $document->tags()->pluck('document_labels.id')->sort()->values()->all();
                     match ($data['tag_mode'] ?? 'replace') {
                         'add' => $document->tags()->syncWithoutDetaching($data['tag_ids']),
                         'remove' => $document->tags()->detach($data['tag_ids']),
                         default => $document->tags()->sync($data['tag_ids']),
                     };
+                    if ($before !== $document->tags()->pluck('document_labels.id')->sort()->values()->all()) {
+                        $changes[] = 'tags';
+                    }
+                }
+                if ($changes) {
+                    $document->record('Updated '.implode(', ', $changes));
                 }
                 $document->save();
             }
@@ -116,9 +133,13 @@ class ProjectDocumentController extends Controller
     {
         Gate::authorize('update', $project);
 
+        abort_if($document->restricted || $document->archived_at !== null, 403);
         $document->update($request->validate([
             'shared_with_clients' => ['required', 'boolean'],
         ]));
+        if ($document->wasChanged('shared_with_clients')) {
+            $document->record($document->shared_with_clients ? 'Shared with clients' : 'Stopped sharing with clients');
+        }
 
         return back();
     }
@@ -140,11 +161,16 @@ class ProjectDocumentController extends Controller
         return $document->previewResponse();
     }
 
-    public function destroy(Team $current_team, Project $project, ProjectDocument $document): RedirectResponse
+    public function destroy(Request $request, Team $current_team, Project $project, ProjectDocument $document): RedirectResponse
     {
         Gate::authorize('update', $project);
 
-        $document->delete();
+        abort_unless($document->mayRead($request->user(), $current_team), 403);
+        DB::transaction(function () use ($document, $request) {
+            $document->stopSharing();
+            $document->record('Moved to trash');
+            $document->moveToTrash($request->user());
+        });
 
         return back();
     }
@@ -153,6 +179,6 @@ class ProjectDocumentController extends Controller
     {
         Gate::authorize('view', $project);
 
-        abort_if(! $document->shared_with_clients && $request->user()->isClientOf($team), 403);
+        abort_unless($document->mayRead($request->user(), $team), 403);
     }
 }

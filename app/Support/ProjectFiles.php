@@ -4,6 +4,8 @@ namespace App\Support;
 
 use App\Models\Attachment;
 use App\Models\Comment;
+use App\Models\DocumentEvent;
+use App\Models\DocumentVersion;
 use App\Models\Project;
 use App\Models\ProjectDocument;
 use App\Models\Task;
@@ -38,11 +40,11 @@ class ProjectFiles
     private function documents(): array
     {
         return $this->project->documents()
-            ->visibleTo($this->isClient)
+            ->visibleTo($this->user, $this->project->team)
             ->with(['user:id,name', 'tags:id'])
             ->unless($this->isClient, fn ($query) => $query->addSelect([
                 'task_generated' => ProjectDocument::renewalForExpiry()->selectRaw('1'),
-            ])->with(['renewalTasks' => fn ($tasks) => $tasks->where('tasks.project_id', $this->project->id)->select(['tasks.id', 'number', 'title', 'completed_at'])]))
+            ])->with(['versions.user:id,name', 'events.user:id,name', 'allowedMembers:id', 'renewalTasks' => fn ($tasks) => $tasks->where('tasks.project_id', $this->project->id)->select(['tasks.id', 'number', 'title', 'completed_at'])]))
             ->latest('id')
             ->get()
             ->toBase()
@@ -55,11 +57,27 @@ class ProjectFiles
                     'document_id' => $document->id,
                     'name' => $document->display_name ?? $document->name,
                     'original_name' => $document->name,
-                    'pdf_url' => $document->mime_type === 'application/pdf' ? route('projects.documents.download', [...$route, 'pdf' => 1]) : null,
+                    'pdf_url' => $document->mime_type === 'application/pdf' ? route('projects.documents.download', [...$route, 'pdf' => 1, 'v' => $document->version]) : null,
                     'category_id' => $document->category_id,
                     'tag_ids' => $document->tags->modelKeys(),
                     'expires_on' => $document->expires_on?->toDateString(),
                     ...($this->isClient ? [] : [
+                        'version' => $document->version,
+                        'archived_at' => $document->archived_at?->toIso8601String(),
+                        'restricted' => $document->restricted,
+                        'can_manage_access' => $document->mayManageAccess($this->user, $this->project->team),
+                        'member_ids' => $document->allowedMembers->modelKeys(),
+                        'versions' => $document->versions->map(fn (DocumentVersion $version) => [
+                            ...$version->only(['id', 'name', 'version', 'size']),
+                            'user' => $version->user?->name,
+                            'uploaded_at' => $version->uploaded_at?->toIso8601String(),
+                            'expires_on' => $version->expires_on?->toDateString(),
+                            'url' => route('projects.documents.versions.download', [...$route, $version]),
+                        ])->values(),
+                        'events' => $document->events->map(fn (DocumentEvent $event) => [
+                            'id' => $event->id, 'action' => $event->action, 'user' => $event->user?->name,
+                            'at' => $event->created_at->toIso8601String(),
+                        ])->values(),
                         'external_link' => $document->externalLink(),
                         'notes' => $document->notes,
                         'task_generated' => (bool) $document->getAttribute('task_generated'),
@@ -79,9 +97,9 @@ class ProjectFiles
                     'user' => $document->user?->only(['id', 'name']),
                     'task' => null,
                     'comment_id' => null,
-                    'created_at' => $document->created_at?->toIso8601String(),
+                    'created_at' => ($document->version_uploaded_at ?? $document->created_at)?->toIso8601String(),
                     'download_url' => route('projects.documents.download', $route),
-                    'preview_url' => $document->isPreviewable() ? route('projects.documents.preview', $route) : null,
+                    'preview_url' => $document->isPreviewable() ? route('projects.documents.preview', [...$route, 'v' => $document->version]) : null,
                 ];
             })
             ->all();

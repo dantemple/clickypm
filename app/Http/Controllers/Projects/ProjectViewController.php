@@ -110,8 +110,8 @@ class ProjectViewController extends Controller
             'requests' => fn () => $tasks(true),
             // Every file in the project, for the Documents view only.
             'documentLabels' => fn () => $view->type !== ViewType::Documents ? [] :
-                $project->documentLabels()->when($isClient, function ($labels) use ($project) {
-                    $shared = $project->documents()->visibleTo(true);
+                $project->documentLabels()->when($isClient, function ($labels) use ($project, $user, $current_team) {
+                    $shared = $project->documents()->visibleTo($user, $current_team);
                     $labels->where(fn ($query) => $query
                         ->whereIn('id', (clone $shared)->select('category_id'))
                         ->orWhereIn('id', (clone $shared)->join('document_tags', 'document_tags.document_id', '=', 'project_documents.id')->select('tag_id')));
@@ -128,11 +128,11 @@ class ProjectViewController extends Controller
                     ->get()
                     ->map->toDependencyData()
                 : [],
-            'renewalDocument' => function () use ($openTask, $project, $current_team, $isClient) {
+            'renewalDocument' => function () use ($openTask, $project, $current_team, $isClient, $user) {
                 if (! $openTask || $isClient) {
                     return null;
                 }
-                $document = $project->documents()->whereHas('renewalTasks', fn ($tasks) => $tasks->whereKey($openTask->id))->first();
+                $document = $project->documents()->visibleTo($user, $current_team)->whereHas('renewalTasks', fn ($tasks) => $tasks->whereKey($openTask->id))->first();
                 if (! $document) {
                     return null;
                 }
@@ -186,6 +186,7 @@ class ProjectViewController extends Controller
                     'name' => $member->name,
                     'email' => $isClient ? null : $member->email,
                     'avatar' => $member->avatar ?? null,
+                    'isOwner' => $member->getRelation('pivot')->role === TeamRole::Owner,
                     'isClient' => $member->getRelation('pivot')->role === TeamRole::Client,
                 ]),
             'priorities' => TaskPriority::options(),

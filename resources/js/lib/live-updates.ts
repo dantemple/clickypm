@@ -11,6 +11,7 @@ const WORKSPACE_PROPS = [
     'clientWork',
     'trashedProjects',
     'trashedTasks',
+    'trashedDocuments',
     'newestActivity',
 ];
 

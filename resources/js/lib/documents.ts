@@ -23,10 +23,11 @@ export function uploadDocument(
     callbacks: UploadCallbacks,
     category: number | null,
     tags: number[],
+    restricted = false,
 ): void {
     router.post(
         storeDocumentRoute.url({ project: projectId }),
-        { files: [file], category_id: category, tag_ids: tags },
+        { files: [file], restricted, category_id: category, tag_ids: tags },
         {
             ...visitOptions,
             forceFormData: true,
@@ -51,6 +52,11 @@ export function shareDocument(
 export function deleteDocument(projectId: number, documentId: number): void {
     router.delete(
         destroyDocumentRoute.url({ project: projectId, document: documentId }),
-        visitOptions,
+        {
+            ...visitOptions,
+            onSuccess: () => {
+                toast.success('Document moved to Trash for 30 days');
+            },
+        },
     );
 }

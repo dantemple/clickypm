@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Project;
+use App\Models\ProjectDocument;
 use App\Models\Task;
 use App\Models\TeamInvitation;
 use Illuminate\Support\Facades\Schedule;
@@ -20,7 +21,7 @@ Schedule::command('tasks:send-due-reminders')
 
 Schedule::command('documents:send-renewal-reminders')->dailyAt('08:00')->onOneServer();
 
-// Empty the trash: projects and tasks deleted more than 30 days ago go for good.
-Schedule::command('model:prune', ['--model' => [Project::class, Task::class]])
+// Empty the trash: projects, documents and tasks deleted more than 30 days ago go for good.
+Schedule::command('model:prune', ['--model' => [ProjectDocument::class, Project::class, Task::class]])
     ->daily()
-    ->description('Permanently delete projects and tasks that have been in the trash for 30 days');
+    ->description('Permanently delete projects, documents and tasks that have been in the trash for 30 days');
