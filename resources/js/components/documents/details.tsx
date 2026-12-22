@@ -1,4 +1,5 @@
 import {
+    Link2,
     Download,
     FileText,
     Pencil,
@@ -46,12 +47,14 @@ export function DocumentDetails({
     file,
     labels,
     close,
+    manageLink,
     edit,
     openTask,
 }: {
     file: ProjectFile;
     labels: DocumentLabel[];
     close: () => void;
+    manageLink: () => void;
     edit: () => void;
     openTask: (id: number, commentId?: number) => void;
 }) {
@@ -121,11 +124,28 @@ export function DocumentDetails({
                             </div>
                         )}
                     </div>
+                    {editable && !project.archived_at && (
+                        <Button
+                            variant="outline"
+                            className="w-full"
+                            onClick={manageLink}
+                        >
+                            <Link2 />
+                            {file.external_link
+                                ? 'Manage external link'
+                                : 'Create external link'}
+                        </Button>
+                    )}
                     {file.document_id !== null && (
                         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-3 [&_dt]:text-muted-foreground">
                             <dt>Visibility</dt>
                             <dd className="flex items-center gap-1.5">
-                                {file.team_only ? (
+                                {file.external_link && file.team_only ? (
+                                    <>
+                                        <Link2 className="size-4" />
+                                        Team and link holders
+                                    </>
+                                ) : file.team_only ? (
                                     <>
                                         <Lock className="size-4" />
                                         Team only

@@ -176,3 +176,35 @@ function PdfPage({
         </div>
     );
 }
+
+// Draw onto a detached canvas so a failed render keeps the file type fallback.
+export function renderCover(url: string, canvas: HTMLCanvasElement) {
+    const job = getDocument({ url, useSystemFonts: true });
+    let cancelled = false;
+    function cancel() {
+        if (!cancelled) {
+            cancelled = true;
+            void job.destroy();
+        }
+    }
+    job.onPassword = cancel;
+    const done = job.promise
+        .then(async (pdf) => {
+            const page = await pdf.getPage(1);
+            if (cancelled) return;
+            const base = page.getViewport({ scale: 1 });
+            const viewport = page.getViewport({
+                scale: Math.min(560 / base.width, 320 / base.height),
+            });
+            const image = document.createElement('canvas');
+            image.width = Math.ceil(viewport.width);
+            image.height = Math.ceil(viewport.height);
+            await page.render({ canvas: image, viewport }).promise;
+            if (cancelled) return;
+            canvas.width = image.width;
+            canvas.height = image.height;
+            canvas.getContext('2d')?.drawImage(image, 0, 0);
+        })
+        .finally(cancel);
+    return { done, cancel };
+}

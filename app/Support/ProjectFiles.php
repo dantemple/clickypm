@@ -60,6 +60,7 @@ class ProjectFiles
                     'tag_ids' => $document->tags->modelKeys(),
                     'expires_on' => $document->expires_on?->toDateString(),
                     ...($this->isClient ? [] : [
+                        'external_link' => $document->externalLink(),
                         'notes' => $document->notes,
                         'task_generated' => (bool) $document->getAttribute('task_generated'),
                         'renewal_mode' => $document->renewal_mode,

@@ -14,6 +14,7 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use RuntimeException;
 
 /**
@@ -36,6 +37,8 @@ use RuntimeException;
  * @property CarbonImmutable|null $reminded_at
  * @property string $renewal_mode
  * @property string|null $notes
+ * @property string|null $link_id
+ * @property CarbonImmutable|null $link_expires_at
  * @property bool $shared_with_clients
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
@@ -46,6 +49,19 @@ use RuntimeException;
 class ProjectDocument extends Model
 {
     use SendsLiveUpdates, ServesStoredFile;
+
+    /** @return array{url:string,expires_at:string}|null */
+    public function externalLink(): ?array
+    {
+        if (! $this->link_id || ! $this->link_expires_at?->isFuture()) {
+            return null;
+        }
+
+        return [
+            'url' => URL::temporarySignedRoute('shared.documents.download', $this->link_expires_at, ['link' => $this->link_id]),
+            'expires_at' => $this->link_expires_at->toIso8601String(),
+        ];
+    }
 
     /** Includes previous runs even when the task has been deleted or moved. */
     public static function renewalForExpiry(): QueryBuilder
@@ -139,6 +155,7 @@ class ProjectDocument extends Model
             'shared_with_clients' => 'boolean',
             'expires_on' => 'immutable_date',
             'reminded_at' => 'immutable_datetime',
+            'link_expires_at' => 'immutable_datetime',
         ];
     }
 

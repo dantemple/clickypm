@@ -1,6 +1,7 @@
 import type { DocumentLabel, LibrarySettings, ProjectFile } from '@/types';
 
 export const defaults: LibrarySettings = {
+    layout: 'list',
     category: null,
     tags: [],
     source: 'any',

@@ -281,11 +281,11 @@ class ProjectDocumentTest extends TestCase
 
     public function test_document_view_saves_filters_and_sort_order(): void
     {
-        $settings = ['kind' => 'pdf', 'source' => 'document', 'sort' => 'expiry', 'category' => 0, 'expiry' => '30', 'tags' => []];
+        $settings = ['layout' => 'grid', 'kind' => 'pdf', 'source' => 'document', 'sort' => 'expiry', 'category' => 0, 'expiry' => '30', 'tags' => []];
         $url = route('projects.views.update', [$this->team, $this->project, $this->view]);
         $this->actingAs($this->owner)->patch($url, ['settings' => ['library' => $settings]])->assertSessionHasNoErrors();
         $this->assertEquals($settings, $this->view->refresh()->settings['library']);
-        $this->patch($url, ['settings' => ['library' => ['expiry' => 'invalid']]])->assertSessionHasErrors('settings.library.expiry');
+        $this->patch($url, ['settings' => ['library' => ['expiry' => 'invalid', 'layout' => 'invalid']]])->assertSessionHasErrors(['settings.library.expiry', 'settings.library.layout']);
     }
 
     public function test_renewal_email_is_sent_once_per_schedule_and_new_expiry_rearms_it(): void
@@ -387,5 +387,70 @@ class ProjectDocumentTest extends TestCase
         $doc->update(['mime_type' => 'text/html']);
         $this->get($url)->assertNotFound();
         $this->assertNull($this->files($this->owner)[0]['pdf_url']);
+    }
+
+    public function test_external_download_requires_an_active_signed_link_but_no_login(): void
+    {
+        $this->freezeTime();
+        $doc = $this->document();
+        $this->actingAs($this->owner)->post($this->url('link.store', [$doc]), ['hours' => 1])->assertSessionHasNoErrors();
+        $link = $this->files($this->owner)[0]['external_link'];
+        $this->assertSame(now()->addHour()->toIso8601String(), $link['expires_at']);
+        $this->assertFalse($doc->refresh()->shared_with_clients);
+        $this->app['auth']->forgetGuards();
+        $this->assertGuest();
+        $this->get($link['url'])->assertOk()->assertDownload('brief.pdf')
+            ->assertHeader('Content-Type', 'application/octet-stream')
+            ->assertHeader('X-Content-Type-Options', 'nosniff')->assertHeader('Cache-Control', 'no-store, private');
+        $this->get($link['url'].'&extra=1')->assertNotFound();
+        $this->get(route('shared.documents.download', $doc->link_id))->assertNotFound();
+        $this->travel(1)->hour();
+        $this->get($link['url'])->assertNotFound();
+        $this->assertNull($this->files($this->owner)[0]['external_link']);
+    }
+
+    public function test_external_links_are_separate_from_client_access_and_can_be_replaced_and_revoked(): void
+    {
+        $doc = $this->document(shared: true);
+        $url = $this->url('link.store', [$doc]);
+        $this->actingAs($this->owner)->post($url, ['hours' => 48])->assertSessionHasErrors('hours');
+        $this->post($url, ['hours' => 24])->assertSessionHasNoErrors();
+        $first = $doc->refresh()->externalLink()['url'];
+        $this->assertArrayNotHasKey('external_link', $this->files($this->client)[0]);
+        $this->post($url, ['hours' => 24])->assertForbidden();
+        $this->delete($url)->assertForbidden();
+        $this->actingAs($this->owner)->post($url, ['hours' => 168])->assertSessionHasNoErrors();
+        $second = $doc->refresh()->externalLink()['url'];
+        $this->get($first)->assertNotFound();
+        $this->get($second)->assertOk();
+        $this->delete($url)->assertRedirect();
+        $this->get($second)->assertNotFound();
+        $this->assertTrue($doc->refresh()->shared_with_clients);
+        $this->assertNull($doc->link_id);
+        $other = Project::factory()->for($this->team)->create();
+        $this->post(route('projects.documents.link.store', [$this->team, $other, $doc]), ['hours' => 1])->assertNotFound();
+    }
+
+    public function test_external_links_are_invalidated_when_a_project_leaves_active_use(): void
+    {
+        $this->actingAs($this->owner);
+        $doc = $this->document();
+        $issue = function () use ($doc) {
+            $this->post($this->url('link.store', [$doc]), ['hours' => 720])->assertSessionHasNoErrors();
+
+            return $doc->refresh()->externalLink()['url'];
+        };
+        $archived = $issue();
+        $this->project->forceFill(['archived_at' => now()])->save();
+        $this->post($this->url('link.store', [$doc]), ['hours' => 1])->assertForbidden();
+        $this->project->forceFill(['archived_at' => null])->save();
+        $this->get($archived)->assertNotFound();
+        $deleted = $issue();
+        $this->project->delete();
+        $this->project->restore();
+        $this->get($deleted)->assertNotFound();
+        $moved = $issue();
+        $this->project->forceFill(['team_id' => Team::factory()->create()->id])->save();
+        $this->get($moved)->assertNotFound();
     }
 }
