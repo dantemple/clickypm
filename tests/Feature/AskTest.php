@@ -224,7 +224,7 @@ class AskTest extends TestCase
 
         $first = $this->sentBody(0);
         $this->assertSame('claude-opus-5-5', $first['model']);
-        $this->assertSame(['find_tasks', 'get_task', 'search_text', 'list_projects', 'recent_activity', 'create_task', 'update_task', 'add_comment', 'delete_task', 'edit_comment', 'remove_comment'], array_column($first['tools'], 'name'));
+        $this->assertSame(['find_tasks', 'get_task', 'search_text', 'list_projects', 'recent_activity', 'project_metrics', 'team_workload', 'task_risks', 'create_task', 'update_task', 'add_comment', 'delete_task', 'edit_comment', 'remove_comment'], array_column($first['tools'], 'name'));
         $this->assertStringContainsString('Olivia Owner (the person asking)', $first['system']);
         $this->assertStringContainsString('WEB: Website relaunch', $first['system']);
         $this->assertSame([['role' => 'user', 'content' => 'What is overdue?']], $first['messages']);
@@ -234,6 +234,26 @@ class AskTest extends TestCase
         $this->assertSame('tool_result', $result['type']);
         $this->assertSame('toolu_1', $result['tool_use_id']);
         $this->assertSame(['Fix the footer'], array_column(json_decode($result['content'], true)['tasks'], 'title'));
+    }
+
+    public function test_ask_streams_report_lookups_and_links_report_tasks(): void
+    {
+        $project = Project::factory()->for($this->team)->create(['key' => 'WEB']);
+        $task = Task::factory()->for($project)->create(['due_date' => today()->subDay()]);
+        $this->claudeReplies([
+            $this->toolCall('project_metrics', ['period' => 'last_month'], 'toolu_metrics'),
+            $this->toolCall('team_workload', [], 'toolu_load'),
+            $this->toolCall('task_risks', ['risk' => 'overdue'], 'toolu_risks'),
+            $this->says("WEB-{$task->number} is overdue."),
+        ]);
+        $events = $this->streamed($this->ask('Review delivery, workload and overdue tasks.'));
+        $last = last($events)[1];
+        $this->assertSame(['project_metrics', 'team_workload', 'task_risks'], $last['lookups']);
+        $this->assertArrayHasKey("WEB-{$task->number}", $last['tasks']);
+        $this->assertSame([], $last['actions']);
+        $this->assertSame(1, json_decode($this->sentBody(1)['messages'][2]['content'][0]['content'], true)['totals']['now']['overdue']);
+        $this->assertSame(1, json_decode($this->sentBody(2)['messages'][4]['content'][0]['content'], true)['totals']['tasks']['open']);
+        $this->assertSame(1, json_decode($this->sentBody(3)['messages'][6]['content'][0]['content'], true)['total']);
     }
 
     public function test_a_bad_tool_call_goes_back_to_the_model_as_an_error()
