@@ -2,6 +2,10 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     ArrowUp,
     CalendarClock,
+    CalendarRange,
+    ChartNoAxesCombined,
+    Users,
+    ListChecks,
     Check,
     CircleCheck,
     MessageSquare,
@@ -38,7 +42,7 @@ const SUGGESTIONS: Suggestion[] = [
     {
         icon: CircleCheck,
         title: 'Project update',
-        prompt: 'Summarise the active work in each project.',
+        prompt: 'Show progress, open tasks and overdue work for each active project.',
     },
     {
         icon: CalendarClock,
@@ -54,6 +58,29 @@ const SUGGESTIONS: Suggestion[] = [
         icon: TriangleAlert,
         title: 'Overdue',
         prompt: 'Which tasks are overdue, and who has them?',
+    },
+];
+
+const REPORTS: Suggestion[] = [
+    {
+        icon: CalendarRange,
+        title: 'Weekly review',
+        prompt: 'Compare tasks created and completed last week with the week before, by project.',
+    },
+    {
+        icon: ChartNoAxesCombined,
+        title: 'Monthly trends',
+        prompt: 'Compare last month’s delivery with the previous month and show current project progress.',
+    },
+    {
+        icon: Users,
+        title: 'Team workload',
+        prompt: 'Show open tasks and subtasks by person, including overdue, urgent and unassigned work.',
+    },
+    {
+        icon: ListChecks,
+        title: 'Work at risk',
+        prompt: 'Which tasks are overdue, stalled for 14 days or blocked by unfinished dependencies? Show counts and examples.',
     },
 ];
 
@@ -107,6 +134,9 @@ const LOOKUPS: Record<string, string> = {
     search_text: 'Searching the workspace…',
     list_projects: 'Checking your projects…',
     recent_activity: 'Checking recent activity…',
+    project_metrics: 'Comparing project progress…',
+    team_workload: 'Counting assignments…',
+    task_risks: 'Checking tasks at risk…',
     create_task: 'Drafting a task…',
     update_task: 'Drafting the changes…',
     add_comment: 'Drafting a comment…',
@@ -854,6 +884,35 @@ function Chat({ configured, conversation, recent }: Props) {
                         </button>
                     ))}
                 </div>
+
+                <section className="rise-in mt-7" aria-label="Reports">
+                    <h2 className="mb-2 px-2 text-sm font-medium text-muted-foreground">
+                        Reports
+                    </h2>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                        {REPORTS.map((report) => (
+                            <button
+                                key={report.title}
+                                type="button"
+                                onClick={() => pick(report)}
+                                className="group flex items-start gap-3 rounded-xl border bg-background p-3 text-left transition hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                            >
+                                <report.icon
+                                    aria-hidden
+                                    className="mt-0.5 size-4 shrink-0 text-muted-foreground group-hover:text-foreground"
+                                />
+                                <span>
+                                    <span className="block text-sm font-medium">
+                                        {report.title}
+                                    </span>
+                                    <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
+                                        {report.prompt}
+                                    </span>
+                                </span>
+                            </button>
+                        ))}
+                    </div>
+                </section>
 
                 {recent.length > 0 && (
                     <section className="rise-in mt-10">

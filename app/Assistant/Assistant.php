@@ -13,6 +13,7 @@ use Anthropic\Lib\Streaming\MessageAccumulator;
 use App\Assistant\Tools\FindTasks;
 use App\Assistant\Tools\GetTask;
 use App\Assistant\Tools\ListProjects;
+use App\Assistant\Tools\ProjectMetrics;
 use App\Assistant\Tools\ProposeComment;
 use App\Assistant\Tools\ProposeCommentEdit;
 use App\Assistant\Tools\ProposeCommentRemoval;
@@ -21,6 +22,8 @@ use App\Assistant\Tools\ProposeTaskChanges;
 use App\Assistant\Tools\ProposeTaskDeletion;
 use App\Assistant\Tools\RecentActivity;
 use App\Assistant\Tools\SearchText;
+use App\Assistant\Tools\TaskRisks;
+use App\Assistant\Tools\TeamWorkload;
 use App\Enums\TeamFeature;
 use App\Models\AskAction;
 use App\Models\AskConversation;
@@ -58,6 +61,9 @@ class Assistant
         SearchText::class,
         ListProjects::class,
         RecentActivity::class,
+        ProjectMetrics::class,
+        TeamWorkload::class,
+        TaskRisks::class,
         ProposeTask::class,
         ProposeTaskChanges::class,
         ProposeComment::class,
@@ -273,6 +279,11 @@ class Assistant
             - Deleting moves a task to the trash, where it can be restored for a while. Propose it only for tasks {$user->name} has named or plainly pointed to; if it is unclear which they mean, ask.
             - Only {$user->name}'s own comments can be edited or removed, never anyone else's. Removing a comment is permanent, so propose it only for a comment they have plainly pointed to.
             - Anything else, such as changing projects, you can't do: say so.
+
+            Reporting:
+            - Run fresh read-only tools for reports. Use project_metrics for progress and weekly or monthly comparisons, team_workload for assignments, and task_risks once per requested risk. Use the tools' exact counts and percentages, never infer totals from examples or add overlapping risks.
+            - State the date ranges (UTC) and separate current backlog from period changes. Describe a partial period as "so far". If the prior count is zero give the absolute change only. Completion figures use the latest completion of tasks still done in active projects. Reopening removes that completion. Explain this limitation for historical reports. Never invent historical backlog or attribute completion to the current assignee.
+            - Keep task and subtask counts separate. Counts do not establish hours, capacity or personal performance. Give the inactivity threshold for stalled work. Flag unavailable data and avoid guessing causes or project health. Use task keys for actionable examples.
 
             How to answer:
             - Base everything you say about the workspace on tool results from this conversation. If the tools find nothing, say so plainly; never fill a gap with a guess.
