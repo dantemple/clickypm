@@ -14,6 +14,7 @@ use App\Http\Controllers\Projects\BulkTaskController;
 use App\Http\Controllers\Projects\CommentController;
 use App\Http\Controllers\Projects\DependencyController;
 use App\Http\Controllers\Projects\DocumentLabelController;
+use App\Http\Controllers\Projects\DocumentLifecycleController;
 use App\Http\Controllers\Projects\DocumentLinkController;
 use App\Http\Controllers\Projects\ProjectController;
 use App\Http\Controllers\Projects\ProjectCustomFieldController;
@@ -85,6 +86,10 @@ Route::prefix('{current_team}')
         Route::patch('projects/{project}/documents', [ProjectDocumentController::class, 'bulk'])->name('projects.documents.bulk');
         Route::post('projects/{project}/documents/{document}/link', [DocumentLinkController::class, 'store'])->middleware('throttle:30,1')->name('projects.documents.link.store');
         Route::delete('projects/{project}/documents/{document}/link', [DocumentLinkController::class, 'destroy'])->name('projects.documents.link.destroy');
+        Route::post('projects/{project}/documents/{document}/versions', [DocumentLifecycleController::class, 'replace'])->name('projects.documents.versions.store');
+        Route::get('projects/{project}/documents/{document}/versions/{version}', [DocumentLifecycleController::class, 'download'])->name('projects.documents.versions.download');
+        Route::patch('projects/{project}/documents/{document}/access', [DocumentLifecycleController::class, 'access'])->name('projects.documents.access');
+        Route::patch('projects/{project}/documents/{document}/archive', [DocumentLifecycleController::class, 'archive'])->name('projects.documents.archive');
         Route::post('projects/{project}/documents', [ProjectDocumentController::class, 'store'])->name('projects.documents.store');
         Route::get('projects/{project}/documents/{document}', [ProjectDocumentController::class, 'download'])->name('projects.documents.download');
         Route::get('projects/{project}/documents/{document}/preview', [ProjectDocumentController::class, 'preview'])->name('projects.documents.preview');
@@ -131,6 +136,8 @@ Route::prefix('{current_team}/trash')
     ->name('trash.')
     ->group(function () {
         Route::get('/', [TrashController::class, 'index'])->name('index');
+        Route::post('documents/{document}/restore', [TrashController::class, 'restoreDocument'])->name('documents.restore')->withTrashed();
+        Route::delete('documents/{document}', [TrashController::class, 'destroyDocument'])->name('documents.destroy')->withTrashed();
         Route::post('tasks/{task}/restore', [TrashController::class, 'restoreTask'])->name('tasks.restore')->withTrashed();
         Route::delete('tasks/{task}', [TrashController::class, 'destroyTask'])->name('tasks.destroy')->withTrashed();
         Route::post('projects/{project}/restore', [TrashController::class, 'restoreProject'])->name('projects.restore')->withTrashed();

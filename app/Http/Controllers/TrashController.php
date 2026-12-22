@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\TeamPermission;
 use App\Models\Project;
+use App\Models\ProjectDocument;
 use App\Models\Task;
 use App\Models\Team;
 use Illuminate\Http\RedirectResponse;
@@ -21,7 +22,7 @@ class TrashController extends Controller
     {
         Gate::authorize('viewTrash', $current_team);
 
-        $purgeDate = fn (Project|Task $model) => $model->deleted_at?->addDays(Project::TRASH_DAYS)->toIso8601String();
+        $purgeDate = fn (Project|ProjectDocument|Task $model) => $model->deleted_at?->addDays(Project::TRASH_DAYS)->toIso8601String();
 
         return Inertia::render('trash', [
             // Not 'projects': that name is the sidebar's shared prop.
@@ -56,9 +57,46 @@ class TrashController extends Controller
                     'deletedAt' => $task->deleted_at?->toIso8601String(),
                     'purgeAt' => $purgeDate($task),
                 ]),
+            'trashedDocuments' => ProjectDocument::onlyTrashed()
+                ->whereHas('project', fn ($query) => $query->whereBelongsTo($current_team))
+                ->visibleTo($request->user(), $current_team)
+                ->with(['project:id,name,color', 'deleter:id,name'])->latest('deleted_at')->get()
+                ->map(fn (ProjectDocument $doc) => [
+                    'id' => $doc->id, 'name' => $doc->display_name ?? $doc->name,
+                    'project' => $doc->project->only(['id', 'name', 'color']),
+                    'deletedBy' => $doc->deleter?->name, 'deletedAt' => $doc->deleted_at?->toIso8601String(),
+                    'purgeAt' => $purgeDate($doc),
+                ]),
             'canManageProjects' => $request->user()->hasTeamPermission($current_team, TeamPermission::UpdateTeam),
             'trashDays' => Project::TRASH_DAYS,
         ]);
+    }
+
+    private function authorizeDocument(Request $request, Team $team, ProjectDocument $document): void
+    {
+        abort_unless($document->trashed() && $document->project()->whereBelongsTo($team)->exists(), 404);
+        Gate::authorize('update', $document->project);
+        abort_unless($document->mayRead($request->user(), $team), 403);
+    }
+
+    public function restoreDocument(Request $request, Team $current_team, ProjectDocument $document): RedirectResponse
+    {
+        $this->authorizeDocument($request, $current_team, $document);
+        abort_if($document->deleted_at->lte(now()->subDays(ProjectDocument::TRASH_DAYS)), 410);
+        $document->restore();
+        $document->record('Restored from trash');
+        Inertia::flash('toast', ['type' => 'success', 'message' => __('Document restored.')]);
+
+        return back();
+    }
+
+    public function destroyDocument(Request $request, Team $current_team, ProjectDocument $document): RedirectResponse
+    {
+        $this->authorizeDocument($request, $current_team, $document);
+        $document->forceDelete();
+        Inertia::flash('toast', ['type' => 'success', 'message' => __('Document permanently deleted.')]);
+
+        return back();
     }
 
     /**

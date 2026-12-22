@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/sheet';
 import { formatDateTime, formatFileSize, taskKey } from '@/lib/tasks';
 import type { DocumentLabel, ProjectFile } from '@/types';
+import { Lifecycle } from './lifecycle';
 import { CategoryIcon } from './editor';
 
 const PdfPreview = lazy(() =>
@@ -103,7 +104,10 @@ export function DocumentDetails({
                             <Suspense
                                 fallback={<p className="p-4">Loading PDF…</p>}
                             >
-                                <PdfPreview url={file.pdf_url} />
+                                <PdfPreview
+                                    key={file.pdf_url}
+                                    url={file.pdf_url}
+                                />
                             </Suspense>
                         ) : file.preview_url ? (
                             <a
@@ -124,23 +128,30 @@ export function DocumentDetails({
                             </div>
                         )}
                     </div>
-                    {editable && !project.archived_at && (
-                        <Button
-                            variant="outline"
-                            className="w-full"
-                            onClick={manageLink}
-                        >
-                            <Link2 />
-                            {file.external_link
-                                ? 'Manage external link'
-                                : 'Create external link'}
-                        </Button>
-                    )}
+                    {editable &&
+                        !file.restricted &&
+                        !file.archived_at &&
+                        !project.archived_at && (
+                            <Button
+                                variant="outline"
+                                className="w-full"
+                                onClick={manageLink}
+                            >
+                                <Link2 />
+                                {file.external_link
+                                    ? 'Manage external link'
+                                    : 'Create external link'}
+                            </Button>
+                        )}
                     {file.document_id !== null && (
                         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-5 gap-y-3 [&_dt]:text-muted-foreground">
                             <dt>Visibility</dt>
                             <dd className="flex items-center gap-1.5">
-                                {file.external_link && file.team_only ? (
+                                {file.restricted ? (
+                                    <>
+                                        <Lock className="size-4" /> Restricted
+                                    </>
+                                ) : file.external_link && file.team_only ? (
                                     <>
                                         <Link2 className="size-4" />
                                         Team and link holders
@@ -189,13 +200,18 @@ export function DocumentDetails({
                             </dd>
                         </dl>
                     )}
+                    {editable && <Lifecycle file={file} close={close} />}
                     {editable && (
                         <section className="space-y-2 border-t pt-4">
                             <h3 className="flex items-center gap-2 font-medium">
                                 <CalendarClock className="size-4" />
                                 Renewals
                             </h3>
-                            {scheduled && !recipient ? (
+                            {file.archived_at ? (
+                                <p className="text-muted-foreground">
+                                    Archived · Renewals paused
+                                </p>
+                            ) : scheduled && !recipient ? (
                                 <p className="text-muted-foreground">
                                     Renewals paused. Choose a current team
                                     member.
@@ -304,7 +320,7 @@ export function DocumentDetails({
                             Download
                         </a>
                     </Button>
-                    {editable && (
+                    {editable && !file.archived_at && (
                         <Button onClick={edit}>
                             <Pencil />
                             Edit details

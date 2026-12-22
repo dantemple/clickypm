@@ -1,3 +1,5 @@
+import { archiveDocument } from '@/components/documents/lifecycle';
+import { Archive, ArchiveRestore, ChevronDown } from 'lucide-react';
 import { ExternalLinkDialog } from '@/components/documents/external-link';
 import { GridThumbnail } from '@/components/documents/grid-thumbnail';
 import { router, usePage } from '@inertiajs/react';
@@ -188,8 +190,14 @@ export function DocumentsView({
         change({ ...defaults, layout: settings.layout });
     }
     const today = new Date().toISOString().slice(0, 10);
-    const visible = filterFiles(files, labels, settings, search, today);
-    const editable = visible.filter((f) => f.document_id !== null);
+    const [archiveOpen, setArchiveOpen] = useState(false);
+    const archived = files.filter((f) => !!f.archived_at);
+    const active = files.filter((f) => !f.archived_at);
+    const library = archiveOpen ? archived : active;
+    const visible = filterFiles(library, labels, settings, search, today);
+    const editable = archiveOpen
+        ? []
+        : visible.filter((f) => f.document_id !== null);
     const checked = editable.filter((f) => selected.includes(f.document_id!));
     const upload = useFileUpload((file, callbacks) =>
         uploadDocument(
@@ -200,7 +208,17 @@ export function DocumentsView({
             settings.tags,
         ),
     );
-    const dragging = usePageDrop(upload.uploadAll, canEdit);
+    const privateUpload = useFileUpload((file, callbacks) =>
+        uploadDocument(
+            project.id,
+            file,
+            callbacks,
+            settings.category || null,
+            settings.tags,
+            true,
+        ),
+    );
+    const dragging = usePageDrop(upload.uploadAll, canEdit && !archiveOpen);
 
     const controls = (
         <>
@@ -278,16 +296,38 @@ export function DocumentsView({
         <aside className="shrink-0 space-y-3 text-sm lg:w-56 lg:overflow-y-auto lg:border-r lg:p-3">
             <Button
                 size="sm"
-                variant={!filtered && !search ? 'secondary' : 'ghost'}
+                variant={
+                    !archiveOpen && !filtered && !search ? 'secondary' : 'ghost'
+                }
                 className="w-full justify-start"
-                onClick={reset}
+                onClick={() => {
+                    setArchiveOpen(false);
+                    reset();
+                }}
             >
                 <Files />
                 All files
                 <span className="ml-auto text-muted-foreground">
-                    {files.length}
+                    {active.length}
                 </span>
             </Button>
+            {canEdit && (
+                <Button
+                    size="sm"
+                    variant={archiveOpen ? 'secondary' : 'ghost'}
+                    className="w-full justify-start"
+                    onClick={() => {
+                        setArchiveOpen(true);
+                        reset();
+                    }}
+                >
+                    <Archive />
+                    Archived
+                    <span className="ml-auto text-muted-foreground">
+                        {archived.length}
+                    </span>
+                </Button>
+            )}
             {(['category', 'tag'] as const).map((kind) => (
                 <section key={kind}>
                     <div className="flex items-center justify-between px-2 py-1 text-xs font-medium text-muted-foreground">
@@ -443,18 +483,40 @@ export function DocumentsView({
                     />
                 </div>
                 {!compact && controls}
-                {canEdit && (
-                    <Button
-                        size="sm"
-                        className="ml-auto"
-                        title="Upload files with the selected category and tags"
-                        onClick={upload.openPicker}
-                    >
-                        <Upload />
-                        <span className="max-[350px]:sr-only">Upload</span>
-                    </Button>
+                {canEdit && !archiveOpen && (
+                    <div className="ml-auto flex">
+                        <Button
+                            size="sm"
+                            className="rounded-r-none"
+                            title="Upload files with the selected category and tags"
+                            onClick={upload.openPicker}
+                        >
+                            <Upload />
+                            <span className="max-[350px]:sr-only">Upload</span>
+                        </Button>
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button
+                                    className="rounded-l-none border-l border-background/30 px-1"
+                                    size="sm"
+                                    aria-label="Upload options"
+                                >
+                                    <ChevronDown />
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                                <DropdownMenuItem
+                                    onSelect={privateUpload.openPicker}
+                                >
+                                    <Lock />
+                                    Upload privately · You and workspace owner
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    </div>
                 )}
                 {upload.input}
+                {privateUpload.input}
                 {compact && (
                     <Dialog open={filtersOpen} onOpenChange={setFiltersOpen}>
                         <DialogContent className="flex max-h-[90dvh] flex-col gap-3 p-4">
@@ -488,13 +550,16 @@ export function DocumentsView({
                             close={() => setTarget(null)}
                         />
                     )}
-                    {canEdit && sharing && (
-                        <ExternalLinkDialog
-                            key={'share-' + sharing.id}
-                            file={sharing}
-                            close={() => setLinkId(null)}
-                        />
-                    )}
+                    {canEdit &&
+                        sharing &&
+                        !sharing.archived_at &&
+                        !sharing.restricted && (
+                            <ExternalLinkDialog
+                                key={'share-' + sharing.id}
+                                file={sharing}
+                                close={() => setLinkId(null)}
+                            />
+                        )}
                     {detail && (
                         <DocumentDetails
                             key={detail.id}
@@ -509,16 +574,19 @@ export function DocumentsView({
                             }}
                         />
                     )}
-                    {editing.length > 0 && (
-                        <DocumentEditor
-                            files={editing}
-                            labels={labels}
-                            close={() => {
-                                setEditing([]);
-                                setSelected([]);
-                            }}
-                        />
-                    )}
+                    {editing.length > 0 &&
+                        editing.every((e) =>
+                            active.some((f) => f.id === e.id),
+                        ) && (
+                            <DocumentEditor
+                                files={editing}
+                                labels={labels}
+                                close={() => {
+                                    setEditing([]);
+                                    setSelected([]);
+                                }}
+                            />
+                        )}
                     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                         {canEdit && editable.length > 0 && (
                             <Checkbox
@@ -545,8 +613,8 @@ export function DocumentsView({
                             ? checked.length + ' selected'
                             : visible.length +
                               ' of ' +
-                              files.length +
-                              (files.length === 1 ? ' file' : ' files')}
+                              library.length +
+                              (library.length === 1 ? ' file' : ' files')}
                         {checked.length > 0 && (
                             <Button
                                 size="sm"
@@ -625,9 +693,32 @@ export function DocumentsView({
                             ))}
                         </div>
                     </div>
-                    <UploadProgressBar progress={upload.progress} />
+                    <UploadProgressBar
+                        progress={upload.progress ?? privateUpload.progress}
+                    />
 
-                    {files.length === 0 ? (
+                    {archiveOpen && (
+                        <div className="flex items-center justify-between gap-2 rounded-md bg-muted px-3 py-2 text-sm">
+                            <span>Archived documents · Renewals paused</span>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                    setArchiveOpen(false);
+                                    reset();
+                                }}
+                            >
+                                All files
+                            </Button>
+                        </div>
+                    )}
+                    {archiveOpen && !archived.length ? (
+                        <EmptyState
+                            icon={Archive}
+                            title="No archived documents"
+                            description="Archived files will appear here."
+                        />
+                    ) : active.length === 0 && !archiveOpen ? (
                         <EmptyState
                             icon={FolderOpen}
                             title="No documents yet"
@@ -663,7 +754,13 @@ export function DocumentsView({
                         >
                             {visible.map((file) => (
                                 <FileRow
-                                    key={file.id}
+                                    key={
+                                        file.id +
+                                        '-' +
+                                        (file.version ??
+                                            file.preview_url ??
+                                            file.pdf_url)
+                                    }
                                     file={file}
                                     grid={grid}
                                     manageLink={() => setLinkId(file.id)}
@@ -772,7 +869,7 @@ function FileRow({
                     : 'flex items-start gap-1 px-2 py-3 hover:bg-muted/40 md:items-center md:gap-3 md:px-3 md:py-2'
             }
         >
-            {canEdit && documentId !== null && (
+            {canEdit && documentId !== null && !file.archived_at && (
                 <Checkbox
                     className={
                         grid
@@ -845,11 +942,25 @@ function FileRow({
                                 External link
                             </button>
                         )}
-                        {canEdit && file.team_only && !file.external_link && (
-                            <span className="flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                                <Lock className="size-3" /> Team only
+                        {file.version && file.version > 1 ? (
+                            <span className="rounded bg-muted px-1.5 py-0.5">
+                                v{file.version}
+                            </span>
+                        ) : null}
+                        {file.restricted && (
+                            <span className="flex items-center gap-1 rounded bg-violet-500/10 px-1.5 py-0.5 text-violet-700 dark:text-violet-300">
+                                <Lock className="size-3" />
+                                Restricted
                             </span>
                         )}
+                        {canEdit &&
+                            file.team_only &&
+                            !file.external_link &&
+                            !file.restricted && (
+                                <span className="flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                                    <Lock className="size-3" /> Team only
+                                </span>
+                            )}
                         {canEdit && !file.team_only && documentId !== null && (
                             <span className="flex items-center gap-1 rounded bg-blue-500/10 px-1.5 py-0.5 text-blue-700 dark:text-blue-300">
                                 <LockOpen className="size-3" />
@@ -936,6 +1047,8 @@ function FileRow({
                 {grid &&
                     canEdit &&
                     documentId !== null &&
+                    !file.restricted &&
+                    !file.archived_at &&
                     !project.archived_at && (
                         <Button
                             variant="ghost"
@@ -971,42 +1084,76 @@ function FileRow({
                             </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                            {!project.archived_at && (
-                                <DropdownMenuItem onSelect={manageLink}>
-                                    <Link2 />
-                                    {file.external_link
-                                        ? 'Manage external link'
-                                        : 'Create external link'}
-                                </DropdownMenuItem>
-                            )}
-                            <DropdownMenuItem onSelect={edit}>
-                                <Pencil /> Edit document
+                            <DropdownMenuItem onSelect={open}>
+                                <Files />
+                                View details
                             </DropdownMenuItem>
+                            {!file.archived_at && (
+                                <>
+                                    {!file.restricted &&
+                                        !project.archived_at && (
+                                            <DropdownMenuItem
+                                                onSelect={manageLink}
+                                            >
+                                                <Link2 />
+                                                {file.external_link
+                                                    ? 'Manage external link'
+                                                    : 'Create external link'}
+                                            </DropdownMenuItem>
+                                        )}
+                                    <DropdownMenuItem onSelect={edit}>
+                                        <Pencil /> Edit document
+                                    </DropdownMenuItem>
+                                    {!file.restricted && (
+                                        <DropdownMenuItem
+                                            onSelect={() =>
+                                                shareDocument(
+                                                    project.id,
+                                                    documentId,
+                                                    file.team_only,
+                                                )
+                                            }
+                                        >
+                                            {file.team_only ? (
+                                                <LockOpen />
+                                            ) : (
+                                                <Lock />
+                                            )}
+                                            {file.team_only
+                                                ? 'Share with clients'
+                                                : file.external_link
+                                                  ? 'Stop sharing with clients'
+                                                  : 'Make team only'}
+                                        </DropdownMenuItem>
+                                    )}
+                                </>
+                            )}
                             <DropdownMenuItem
                                 onSelect={() =>
-                                    shareDocument(
-                                        project.id,
-                                        documentId,
-                                        file.team_only,
-                                    )
+                                    archiveDocument(project.id, file)
                                 }
                             >
-                                {file.team_only ? <LockOpen /> : <Lock />}
-                                {file.team_only
-                                    ? 'Share with clients'
-                                    : file.external_link
-                                      ? 'Stop sharing with clients'
-                                      : 'Make team only'}
+                                {file.archived_at ? (
+                                    <>
+                                        <ArchiveRestore />
+                                        Unarchive
+                                    </>
+                                ) : (
+                                    <>
+                                        <Archive />
+                                        Archive
+                                    </>
+                                )}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                                 variant="destructive"
                                 onSelect={() =>
                                     confirm(
-                                        `Delete ${file.name}? This can't be undone.`,
+                                        `Move ${file.name} and all versions to Trash for 30 days? Client sharing and external links will stop.`,
                                     ) && deleteDocument(project.id, documentId)
                                 }
                             >
-                                <Trash2 /> Delete
+                                <Trash2 /> Move to Trash
                             </DropdownMenuItem>
                         </DropdownMenuContent>
                     </DropdownMenu>

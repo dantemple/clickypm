@@ -266,7 +266,14 @@ export function DocumentEditor({
     );
     const [target, setTarget] = useState<LabelTarget | null>(null);
     const [busy, setBusy] = useState(false);
-    const staff = members.filter((m) => !m.isClient);
+    const staff = members.filter(
+        (m) =>
+            !m.isClient &&
+            files.every(
+                (f) =>
+                    !f.restricted || m.isOwner || f.member_ids?.includes(m.id),
+            ),
+    );
     const validRecipient = staff.some((m) => String(m.id) === recipient);
     function save() {
         setBusy(true);

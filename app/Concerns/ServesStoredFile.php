@@ -60,7 +60,9 @@ trait ServesStoredFile
             return redirect()->away($this->signedUrl());
         }
 
-        return Storage::disk($this->disk)->download($this->path, $this->name);
+        return Storage::disk($this->disk)->download($this->path, $this->name, [
+            'Cache-Control' => 'private, no-store',
+        ]);
     }
 
     /**
@@ -93,7 +95,7 @@ trait ServesStoredFile
         return Storage::disk($this->disk)->response($this->path, $this->name, [
             'Content-Type' => $this->mime_type,
             'X-Content-Type-Options' => 'nosniff',
-            'Cache-Control' => 'private, max-age=86400',
+            'Cache-Control' => 'private, no-store',
         ]);
     }
 }

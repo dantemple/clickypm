@@ -32,7 +32,9 @@ class MoveProject
 
             $this->carryCustomFields($project, $destination, $taskIds);
             $this->unassignNonMembers($destination, $taskIds);
-            $project->documents()->whereNotIn('remind_user_id', $destination->members()->wherePivot('role', '!=', 'client')->select('users.id'))
+            DB::table('document_members')->whereIn('document_id', $project->documents()->withTrashed()->select('id'))
+                ->whereNotIn('user_id', $destination->members()->wherePivot('role', '!=', 'client')->select('users.id'))->delete();
+            $project->documents()->withTrashed()->whereNotIn('remind_user_id', $destination->members()->wherePivot('role', '!=', 'client')->select('users.id'))
                 ->update(['remind_user_id' => null, 'remind_days' => null, 'reminded_at' => null, 'renewal_mode' => 'email']);
 
             $project->forceFill([
