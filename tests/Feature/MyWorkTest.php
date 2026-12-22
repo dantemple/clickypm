@@ -58,6 +58,6 @@ class MyWorkTest extends TestCase
             ->assertInertia(fn ($page) => $page->has('work.items', 0)->where('panel', null));
         $this->get(route('myWork', [$team, 'completed' => 1]))->assertInertia(fn ($page) => $page->has('work.items', 1));
         $team->members()->attach($other, ['role' => TeamRole::Client->value]);
-        $this->actingAs($other)->get(route('myWork',$team))->assertForbidden();
+        $this->actingAs($other)->get(route('myWork', $team))->assertForbidden();
     }
 }
