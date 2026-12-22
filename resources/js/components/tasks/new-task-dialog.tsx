@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,19 +18,23 @@ import {
 export function NewTaskDialog({
     projectId,
     projects,
+    personalId,
     isRequest,
     maxUploadMegabytes,
     open,
     onOpenChange,
 }: {
     projectId: number;
-    projects?: ProjectStats[];
+    projects?: Pick<ProjectStats, 'id' | 'name'>[];
+    personalId?: number;
     isRequest: boolean;
     maxUploadMegabytes: number;
     open: boolean;
     onOpenChange: (open: boolean) => void;
 }) {
     const [selected, setSelected] = useState(projectId);
+    const [mine, setMine] = useState(true);
+    const [due, setDue] = useState('');
     const [title, setTitle] = useState('');
     const [description, setDescription] = useState('');
     const [files, setFiles] = useState<File[]>([]);
@@ -49,6 +54,12 @@ export function NewTaskDialog({
             projects ? selected : projectId,
             {
                 title: title.trim(),
+                ...(personalId
+                    ? {
+                          assignee_id: mine ? personalId : null,
+                          due_date: due || null,
+                      }
+                    : {}),
                 description: description.trim() || null,
                 ...(files.length > 0 ? { attachments: files } : {}),
             },
@@ -57,6 +68,9 @@ export function NewTaskDialog({
                     setTitle('');
                     setDescription('');
                     setFiles([]);
+                    if (personalId) toast.success('Task created');
+                    setMine(true);
+                    setDue('');
                     onOpenChange(false);
                 },
                 onFinish: () => setProcessing(false),
@@ -117,6 +131,26 @@ export function NewTaskDialog({
                         />
                     </div>
 
+                    {personalId && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                            <label className="flex items-center gap-2">
+                                <input
+                                    type="checkbox"
+                                    checked={mine}
+                                    onChange={(e) => setMine(e.target.checked)}
+                                />
+                                Assign to me
+                            </label>
+                            <label className="flex items-center gap-2">
+                                Due date
+                                <Input
+                                    type="date"
+                                    value={due}
+                                    onChange={(e) => setDue(e.target.value)}
+                                />
+                            </label>
+                        </div>
+                    )}
                     <div className="grid gap-2">
                         <Label htmlFor="new-task-description">
                             Details{' '}

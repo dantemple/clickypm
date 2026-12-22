@@ -14,7 +14,7 @@ import { PriorityFlag, StatusBadge } from '@/components/tasks/pickers';
 import { Button } from '@/components/ui/button';
 import { formatDue, isOverdue, todayString } from '@/lib/tasks';
 import { cn } from '@/lib/utils';
-import { dashboard } from '@/routes';
+import { dashboard, myWork } from '@/routes';
 import { show as showProject } from '@/routes/projects';
 import type { DashboardInvitation, DashboardTask, ProjectStats } from '@/types';
 
@@ -26,6 +26,7 @@ type Props = {
     myTasks?: DashboardTask[];
     myTaskStats?: {
         total: number;
+        subtaskCount: number;
         dueCounts: Record<string, number>;
         due: string | null;
         page: number;
@@ -152,7 +153,26 @@ function AssignedToMe({
     return (
         <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="font-semibold">Assigned to me</h2>
+                <div className="flex flex-wrap items-center gap-3">
+                    <h2 className="font-semibold">Assigned to me</h2>
+                    {currentTeam && (
+                        <Link
+                            className="text-sm text-muted-foreground hover:underline"
+                            href={myWork(currentTeam.slug)}
+                        >
+                            My Work{' '}
+                            {stats.subtaskCount > 0 && (
+                                <>
+                                    · {stats.subtaskCount}{' '}
+                                    {stats.subtaskCount === 1
+                                        ? 'subtask'
+                                        : 'subtasks'}
+                                </>
+                            )}{' '}
+                            →
+                        </Link>
+                    )}
+                </div>
                 {total > 0 && (
                     <div className="flex gap-1.5">
                         <FilterPill
@@ -219,8 +239,16 @@ function AssignedToMe({
                 ) : (
                     <EmptyState
                         icon={PartyPopper}
-                        title="You’re all caught up"
-                        description="Nothing open is assigned to you. Enjoy the quiet."
+                        title={
+                            stats.subtaskCount
+                                ? 'No open parent tasks'
+                                : 'You’re all caught up'
+                        }
+                        description={
+                            stats.subtaskCount
+                                ? 'Open My Work to review your assigned subtasks.'
+                                : 'Nothing open is assigned to you. Enjoy the quiet.'
+                        }
                     />
                 )
             ) : (

@@ -7,6 +7,7 @@ import {
     UserPlus,
     X,
 } from 'lucide-react';
+
 import { useRef } from 'react';
 import { useProject } from '@/components/projects/project-context';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -20,7 +21,13 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useInitials } from '@/hooks/use-initials';
 import { celebrateCompletion, useJustCompleted } from '@/lib/task-effects';
-import { PRIORITY_COLORS, formatDue, isOverdue, updateTask } from '@/lib/tasks';
+import {
+    PRIORITY_COLORS,
+    localDateString,
+    formatDue,
+    isOverdue,
+    updateTask,
+} from '@/lib/tasks';
 import { cn } from '@/lib/utils';
 import type { Member, Priority, Status, Task } from '@/types';
 
@@ -403,7 +410,7 @@ export function DueDatePicker({
 }
 
 /**
- * A calendar icon (plus the date, once set) that opens the native date
+ * A calendar icon (plus the date, once set) that opens the due date
  * picker. Pass a placeholder to say something while there's no date.
  */
 export function DueDateButton({
@@ -420,7 +427,6 @@ export function DueDateButton({
     placeholder?: string;
 }) {
     const { canEdit } = useProject();
-    const input = useRef<HTMLInputElement>(null);
 
     if (!canEdit) {
         if (!date) {
@@ -445,32 +451,109 @@ export function DueDateButton({
     }
 
     return (
-        <span className="relative inline-flex">
-            <button
-                type="button"
-                className={cn(
-                    'flex items-center gap-1.5 rounded text-sm whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    !date && 'text-muted-foreground/60',
-                    overdue && 'text-red-500',
-                )}
-                onClick={(event) => {
-                    event.stopPropagation();
-                    input.current?.showPicker();
-                }}
+        <DateMenu
+            date={date}
+            overdue={overdue}
+            label={label}
+            placeholder={placeholder}
+            onChange={onChange}
+        />
+    );
+}
+
+export function DateMenu({
+    date,
+    overdue,
+    onChange,
+    label = 'Due date',
+    placeholder = 'Set date',
+}: {
+    date: string | null;
+    overdue: boolean;
+    onChange: (date: string | null) => void;
+    label?: string;
+    placeholder?: string;
+}) {
+    const input = useRef<HTMLInputElement>(null);
+    const day = new Date().getDay();
+    const shortcuts = [
+        ['Today', 0],
+        ['Tomorrow', 1],
+        ['Next Friday', (5 - day + 7) % 7 || 7],
+        ['Next Monday', (1 - day + 7) % 7 || 7],
+    ] as const;
+    return (
+        <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+                <button
+                    type="button"
+                    aria-label={
+                        label + ' · ' + (date ? formatDue(date) : placeholder)
+                    }
+                    className={cn(
+                        'inline-flex items-center gap-1.5 rounded py-1 text-sm whitespace-nowrap hover:underline focus-visible:ring-2 focus-visible:ring-ring',
+                        !date && 'text-muted-foreground',
+                        overdue && 'text-red-500',
+                    )}
+                    onClick={(e) => e.stopPropagation()}
+                >
+                    <CalendarDays className="size-4" />
+                    {date ? formatDue(date) : placeholder}
+                </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+                align="end"
+                onClick={(e) => e.stopPropagation()}
             >
-                <CalendarDays className="size-4" />
-                {date ? formatDue(date) : placeholder}
-            </button>
-            <input
-                ref={input}
-                type="date"
-                tabIndex={-1}
-                aria-label={label}
-                className="pointer-events-none absolute inset-0 opacity-0"
-                value={date ?? ''}
-                onClick={(event) => event.stopPropagation()}
-                onChange={(event) => onChange(event.target.value || null)}
-            />
-        </span>
+                {shortcuts.map(([name, days]) => {
+                    const d = new Date();
+                    d.setDate(d.getDate() + days);
+                    const value = localDateString(d);
+                    return (
+                        <DropdownMenuItem
+                            key={name}
+                            onSelect={() => onChange(value)}
+                        >
+                            {name}
+                            <span className="ml-auto pl-5 text-xs text-muted-foreground">
+                                {d.toLocaleDateString('en-GB', {
+                                    day: 'numeric',
+                                    month: 'short',
+                                })}
+                            </span>
+                        </DropdownMenuItem>
+                    );
+                })}
+                <DropdownMenuSeparator />
+                <input
+                    type="date"
+                    aria-label={label}
+                    className="w-full rounded border bg-background p-2 text-sm"
+                    ref={input}
+                    defaultValue={date ?? ''}
+                    onKeyDown={(e) => {
+                        if (e.key !== 'Escape') e.stopPropagation();
+                    }}
+                />
+                <DropdownMenuItem
+                    onSelect={(e) => {
+                        if (input.current?.value) onChange(input.current.value);
+                        else {
+                            e.preventDefault();
+                            input.current?.focus();
+                        }
+                    }}
+                >
+                    <Check />
+                    Apply date
+                </DropdownMenuItem>
+                {date && (
+                    <DropdownMenuItem onSelect={() => onChange(null)}>
+                        <X />
+                        Clear date
+                    </DropdownMenuItem>
+                )}
+            </DropdownMenuContent>
+        </DropdownMenu>
     );
 }

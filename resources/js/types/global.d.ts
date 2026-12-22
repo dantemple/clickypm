@@ -17,6 +17,7 @@ declare module '@inertiajs/core' {
             currentTeam: Team | null;
             teams: Team[];
             projects: SidebarProject[];
+            maxUploadMegabytes: number;
             archivedProjectsCount: number;
             unreadNotificationsCount: number;
             [key: string]: unknown;

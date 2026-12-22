@@ -28,6 +28,7 @@ import {
     useRef,
     useState,
 } from 'react';
+import { usePersonalFilters } from '@/hooks/use-personal-filters';
 import { toast } from 'sonner';
 import { Confetti } from '@/components/confetti';
 import { EmptyState } from '@/components/empty-state';
@@ -213,8 +214,12 @@ export default function ProjectShow({
         viewId: number;
         settings: Partial<ViewSettings>;
     } | null>(null);
+    const [personal, savePersonal] = usePersonalFilters<
+        Pick<ViewSettings, 'filters' | 'show_closed'>
+    >('view.' + view.id);
     const settings: ViewSettings = {
         ...view.settings,
+        ...(canEdit ? personal : {}),
         ...(localSettings?.viewId === view.id ? localSettings.settings : {}),
     };
     const groupBy =
@@ -262,7 +267,7 @@ export default function ProjectShow({
     const filters = cleanFilters(settings.filters, members, tags);
     const filterCount = countFilters(filters);
     const filtersChanged =
-        settings.show_closed !== view.settings.show_closed ||
+        !!settings.show_closed !== !!view.settings.show_closed ||
         JSON.stringify(filters) !==
             JSON.stringify(cleanFilters(view.settings.filters, members, tags));
 
@@ -275,6 +280,7 @@ export default function ProjectShow({
                 setLocalSettings((current) =>
                     current === localSettings ? null : current,
                 );
+                if (personal) savePersonal(null);
                 toast.success('Filters saved for everyone using this view');
             },
         );
@@ -690,16 +696,50 @@ export default function ProjectShow({
                                     : `Closed hidden (${closedCount})`}
                             </Button>
 
-                            {canEdit && filtersChanged && (
-                                <>
-                                    <Button
-                                        size="sm"
-                                        variant="outline"
-                                        onClick={saveFilters}
-                                        title="Save these filters for everyone using this view"
-                                    >
-                                        Save to view
-                                    </Button>
+                            {canEdit && (personal || filtersChanged) && (
+                                <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                        <Button size="sm" variant="outline">
+                                            {personal
+                                                ? 'My filters'
+                                                : 'Save filters'}
+                                        </Button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent>
+                                        <DropdownMenuItem
+                                            onSelect={() =>
+                                                savePersonal({
+                                                    filters,
+                                                    show_closed:
+                                                        !!settings.show_closed,
+                                                })
+                                            }
+                                        >
+                                            Save for me on this browser
+                                        </DropdownMenuItem>
+                                        {filtersChanged && (
+                                            <DropdownMenuItem
+                                                onSelect={saveFilters}
+                                            >
+                                                Save for everyone
+                                            </DropdownMenuItem>
+                                        )}
+                                        {personal && (
+                                            <DropdownMenuItem
+                                                onSelect={() => {
+                                                    if (savePersonal(null))
+                                                        setLocalSettings(null);
+                                                }}
+                                            >
+                                                Use shared filters
+                                            </DropdownMenuItem>
+                                        )}
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
+                            )}
+                            {canEdit &&
+                                (personal || filtersChanged) &&
+                                localSettings?.viewId === view.id && (
                                     <Button
                                         size="sm"
                                         variant="ghost"
@@ -707,8 +747,7 @@ export default function ProjectShow({
                                     >
                                         Reset filters
                                     </Button>
-                                </>
-                            )}
+                                )}
 
                             <Button
                                 size="sm"

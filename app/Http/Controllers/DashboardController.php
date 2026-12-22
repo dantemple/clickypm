@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\TeamFeature;
 use App\Models\Attachment;
 use App\Models\Project;
+use App\Models\Subtask;
 use App\Models\Task;
 use App\Models\TeamInvitation;
 use Illuminate\Http\Request;
@@ -119,6 +120,8 @@ class DashboardController extends Controller
         $due = $request->query('due');
         $due = in_array($due, $dates, true) ? $due : null;
         $total = (clone $assigned)->count();
+        $subtaskCount = Subtask::openAssignments()->where('assignee_id', $request->user()->id)
+            ->whereHas('task', fn ($query) => $query->whereIn('project_id', $projects->pluck('id')))->count();
         $perPage = 50;
         $lastPage = max(1, (int) ceil(($due ? $dueCounts->get($due, 0) : $total) / $perPage));
         $page = min($lastPage, max(1, $request->integer('page', 1)));
@@ -139,7 +142,7 @@ class DashboardController extends Controller
             'pendingInvitations' => $pendingInvitations,
             'projectStats' => $projects,
             'myTasks' => $myTasks,
-            'myTaskStats' => compact('total', 'dueCounts', 'due', 'page', 'lastPage'),
+            'myTaskStats' => compact('total', 'subtaskCount', 'dueCounts', 'due', 'page', 'lastPage'),
         ]);
     }
 }

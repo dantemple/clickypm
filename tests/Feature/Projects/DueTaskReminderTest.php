@@ -148,4 +148,38 @@ class DueTaskReminderTest extends TestCase
         $this->assertStringContainsString('due today', $html);
         $this->assertStringContainsString($overdue->url(), $html);
     }
+
+    public function test_subtask_only_assignments_and_parent_tasks_share_one_due_digest(): void
+    {
+        $parent = $this->task(null, ['assignee_id' => null, 'title' => 'Campaign']);
+        $sub = $parent->subtasks()->create(['title' => 'Publish', 'assignee_id' => $this->member->id, 'due_date' => today()]);
+        $parent->subtasks()->create(['title' => 'Later', 'assignee_id' => $this->member->id, 'due_date' => today()->addDay()]);
+        $parent->subtasks()->create(['title' => 'Done', 'assignee_id' => $this->member->id, 'due_date' => today(), 'completed_at' => now()]);
+        $this->artisan('tasks:send-due-reminders')->assertSuccessful();
+        Notification::assertSentTo($this->member, DueTasksReminder::class, function (DueTasksReminder $mail) use ($sub, $parent) {
+            $this->assertSame([$sub->id], $mail->subtasks->modelKeys());
+            $html = (string) unserialize(serialize($mail))->toMail($this->member)->render();
+            $this->assertStringContainsString('Campaign / Publish', $html);
+            $this->assertStringContainsString($parent->url(), $html);
+
+            return true;
+        });
+        Notification::fake();
+        $this->task('2026-10-23');
+        $this->artisan('tasks:send-due-reminders')->assertSuccessful();
+        Notification::assertSentToTimes($this->member, DueTasksReminder::class, 1);
+        Notification::assertSentTo($this->member, DueTasksReminder::class, fn (DueTasksReminder $mail) => $mail->toMail($this->member)->subject === 'Your tasks: 1 task overdue, 1 task due today');
+    }
+
+    public function test_subtask_reminders_require_an_active_parent_and_edit_permission(): void
+    {
+        $client = User::factory()->create();
+        $this->team->members()->attach($client, ['role' => TeamRole::Client->value]);
+        $parent = $this->task(null);
+        $parent->subtasks()->create(['title' => 'Client', 'assignee_id' => $client->id, 'due_date' => today()]);
+        $closed = $this->task(null, ['status_id' => $this->project->statuses()->where('is_done', true)->firstOrFail()->id]);
+        $closed->subtasks()->create(['title' => 'Old', 'assignee_id' => $this->member->id, 'due_date' => today()]);
+        $this->artisan('tasks:send-due-reminders')->assertSuccessful();
+        Notification::assertNothingSent();
+    }
 }

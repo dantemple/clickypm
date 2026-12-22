@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Attachment;
 use App\Models\Project;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -48,6 +49,7 @@ class HandleInertiaRequests extends Middleware
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
             'currentTeam' => fn () => $user?->currentTeam ? $user->toUserTeam($user->currentTeam) : null,
             'teams' => fn () => $user?->toUserTeams(includeCurrent: true) ?? [],
+            'maxUploadMegabytes' => Attachment::MAX_KILOBYTES / 1024,
             'projects' => fn () => $this->sidebarProjects($user),
             'archivedProjectsCount' => fn () => $this->archivedProjectsCount($user),
             'unreadNotificationsCount' => fn () => $user?->unreadNotifications()->count() ?? 0,

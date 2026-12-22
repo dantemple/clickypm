@@ -3,9 +3,11 @@ import {
     Activity,
     ChartGantt,
     LayoutGrid,
+    ListChecks,
     Sparkles,
     Trash2,
 } from 'lucide-react';
+import { QuickTask } from '@/components/tasks/quick-task';
 import AppLogo from '@/components/app-logo';
 import { SearchButton } from '@/components/command-palette';
 import { NavMain } from '@/components/nav-main';
@@ -22,7 +24,7 @@ import {
     SidebarMenuButton,
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
-import { activity, ask, dashboard, timeline } from '@/routes';
+import { activity, ask, dashboard, myWork, timeline } from '@/routes';
 import { index as trashIndex } from '@/routes/trash';
 import type { NavItem } from '@/types';
 
@@ -39,6 +41,15 @@ export function AppSidebar() {
             href: dashboardUrl,
             icon: LayoutGrid,
         },
+        ...(currentTeam && currentTeam.role !== 'client'
+            ? [
+                  {
+                      title: 'My Work',
+                      href: myWork(currentTeam.slug),
+                      icon: ListChecks,
+                  },
+              ]
+            : []),
         // The Ask module. Answers draw on everything a member can see, so
         // clients don't get it.
         ...(currentTeam?.features?.assistant && currentTeam.role !== 'client'
@@ -104,6 +115,12 @@ export function AppSidebar() {
                         <SidebarMenuItem>
                             <SearchButton />
                         </SidebarMenuItem>
+                        {currentTeam.role !== 'client' &&
+                            page.props.projects.length > 0 && (
+                                <SidebarMenuItem>
+                                    <QuickTask key={currentTeam.id} />
+                                </SidebarMenuItem>
+                            )}
                         <SidebarMenuItem>
                             <NotificationsButton />
                         </SidebarMenuItem>

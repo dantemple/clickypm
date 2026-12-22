@@ -85,7 +85,10 @@ export function createTask(
     });
 }
 
-export function updateTask(task: Task, data: TaskInput): void {
+export function updateTask(
+    task: Pick<Task, 'id' | 'project_id'>,
+    data: TaskInput,
+): void {
     router.patch(
         updateTaskRoute.url({ project: task.project_id, task: task.id }),
         data,
@@ -251,8 +254,8 @@ export function createSubtask(
 }
 
 export function updateSubtask(
-    task: Task,
-    subtask: Subtask,
+    task: Pick<Task, 'id' | 'project_id'>,
+    subtask: Pick<Subtask, 'id'>,
     data: SubtaskInput,
 ): void {
     router.patch(
@@ -323,7 +326,10 @@ export function formatFileSize(bytes: number): string {
 
 /** Today's date as YYYY-MM-DD in the browser's timezone. */
 export function todayString(): string {
-    const now = new Date();
+    return localDateString(new Date());
+}
+
+export function localDateString(now: Date): string {
     const pad = (n: number) => String(n).padStart(2, '0');
 
     return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
