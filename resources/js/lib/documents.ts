@@ -21,10 +21,12 @@ export function uploadDocument(
     projectId: number,
     file: File,
     callbacks: UploadCallbacks,
+    category: number | null,
+    tags: number[],
 ): void {
     router.post(
         storeDocumentRoute.url({ project: projectId }),
-        { files: [file] },
+        { files: [file], category_id: category, tag_ids: tags },
         {
             ...visitOptions,
             forceFormData: true,

@@ -94,6 +94,7 @@ import type {
     PriorityOption,
     Project,
     ProjectFile,
+    DocumentLabel,
     ProjectGitHubSettings,
     ProjectView,
     Status,
@@ -126,10 +127,12 @@ type Props = {
     comments: Comment[];
     approval: TaskApproval | null;
     sourceComment: SourceComment | null;
+    renewalDocument: { name: string; url: string } | null;
     subtasks: Subtask[];
     attachments: Attachment[];
     /** Every file in the project; only sent for the Documents view. */
     documents: ProjectFile[];
+    documentLabels: DocumentLabel[];
     activity: Activity[];
     members: Member[];
     priorities: PriorityOption[];
@@ -173,10 +176,12 @@ export default function ProjectShow({
     openTaskId,
     approval,
     sourceComment,
+    renewalDocument,
     comments,
     subtasks,
     attachments,
     documents,
+    documentLabels,
     activity,
     dependencies,
     members,
@@ -354,6 +359,7 @@ export default function ProjectShow({
                     'githubLinks',
                     'approval',
                     'sourceComment',
+                    'renewalDocument',
                 ],
                 preserveState: true,
                 preserveScroll: true,
@@ -495,6 +501,8 @@ export default function ProjectShow({
                     <DocumentsView
                         key={view.id}
                         files={documents}
+                        labels={documentLabels}
+                        view={view}
                         maxUploadMegabytes={maxUploadMegabytes}
                         onOpenTask={selectTask}
                     />
@@ -841,6 +849,7 @@ export default function ProjectShow({
                               githubLinks,
                               approval,
                               sourceComment,
+                              renewalDocument,
                           }
                         : {
                               comments: [],

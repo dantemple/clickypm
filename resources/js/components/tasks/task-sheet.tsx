@@ -83,6 +83,7 @@ const ApprovalPanel = lazy(() => import('@/components/tasks/approval-panel'));
 export type TaskDetailsData = {
     approval?: TaskApproval | null;
     sourceComment?: SourceComment | null;
+    renewalDocument?: { name: string; url: string } | null;
     comments: Comment[];
     subtasks: Subtask[];
     attachments: Attachment[];
@@ -382,6 +383,14 @@ function TaskDetails({
                     </div>
                 )}
 
+                {canEdit && details.renewalDocument && (
+                    <a
+                        className="border-b px-4 py-3 text-sm wrap-anywhere hover:underline"
+                        href={details.renewalDocument.url}
+                    >
+                        Renewal document · {details.renewalDocument.name}
+                    </a>
+                )}
                 {source && (
                     <Link
                         className="border-b px-4 py-2 text-xs text-muted-foreground hover:underline"

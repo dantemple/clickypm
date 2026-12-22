@@ -1,36 +1,40 @@
 import { useSyncExternalStore } from 'react';
 
-const MOBILE_BREAKPOINT = 768;
+function belowBreakpoint(width: number) {
+    const mql =
+        typeof window === 'undefined'
+            ? undefined
+            : window.matchMedia(`(max-width: ${width - 1}px)`);
 
-const mql =
-    typeof window === 'undefined'
-        ? undefined
-        : window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`);
+    function mediaQueryListener(
+        callback: (event: MediaQueryListEvent) => void,
+    ) {
+        if (!mql) {
+            return () => {};
+        }
 
-function mediaQueryListener(callback: (event: MediaQueryListEvent) => void) {
-    if (!mql) {
-        return () => {};
+        mql.addEventListener('change', callback);
+
+        return () => {
+            mql.removeEventListener('change', callback);
+        };
     }
 
-    mql.addEventListener('change', callback);
+    function isSmallerThanBreakpoint(): boolean {
+        return mql?.matches ?? false;
+    }
 
-    return () => {
-        mql.removeEventListener('change', callback);
+    function getServerSnapshot(): boolean {
+        return false;
+    }
+
+    return function useBelowBreakpoint(): boolean {
+        return useSyncExternalStore(
+            mediaQueryListener,
+            isSmallerThanBreakpoint,
+            getServerSnapshot,
+        );
     };
 }
-
-function isSmallerThanBreakpoint(): boolean {
-    return mql?.matches ?? false;
-}
-
-function getServerSnapshot(): boolean {
-    return false;
-}
-
-export function useIsMobile(): boolean {
-    return useSyncExternalStore(
-        mediaQueryListener,
-        isSmallerThanBreakpoint,
-        getServerSnapshot,
-    );
-}
+export const useIsMobile = belowBreakpoint(768);
+export const useIsCompact = belowBreakpoint(1024);

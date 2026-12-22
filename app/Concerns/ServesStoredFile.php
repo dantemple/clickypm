@@ -64,6 +64,21 @@ trait ServesStoredFile
     }
 
     /**
+     * PDF.js reads these bytes from the authenticated origin, including for
+     * private S3 disks. Keep the browser's attachment disposition.
+     */
+    public function pdfResponse(): StreamedResponse
+    {
+        abort_unless($this->mime_type === 'application/pdf', 404);
+
+        return Storage::disk($this->disk)->download($this->path, $this->name, [
+            'Content-Type' => 'application/pdf',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    /**
      * The image shown inline. Other files are refused so nothing uploaded
      * can run in the browser as part of this site.
      */

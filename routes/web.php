@@ -13,6 +13,7 @@ use App\Http\Controllers\Projects\AttachmentController;
 use App\Http\Controllers\Projects\BulkTaskController;
 use App\Http\Controllers\Projects\CommentController;
 use App\Http\Controllers\Projects\DependencyController;
+use App\Http\Controllers\Projects\DocumentLabelController;
 use App\Http\Controllers\Projects\ProjectController;
 use App\Http\Controllers\Projects\ProjectCustomFieldController;
 use App\Http\Controllers\Projects\ProjectDocumentController;
@@ -74,6 +75,10 @@ Route::prefix('{current_team}')
         Route::patch('projects/{project}/views/{view}', [ProjectViewController::class, 'update'])->name('projects.views.update');
         Route::delete('projects/{project}/views/{view}', [ProjectViewController::class, 'destroy'])->name('projects.views.destroy');
 
+        Route::post('projects/{project}/document-labels', [DocumentLabelController::class, 'store'])->name('projects.document-labels.store');
+        Route::patch('projects/{project}/document-labels/{documentLabel}', [DocumentLabelController::class, 'update'])->name('projects.document-labels.update');
+        Route::delete('projects/{project}/document-labels/{documentLabel}', [DocumentLabelController::class, 'destroy'])->name('projects.document-labels.destroy');
+        Route::patch('projects/{project}/documents', [ProjectDocumentController::class, 'bulk'])->name('projects.documents.bulk');
         Route::post('projects/{project}/documents', [ProjectDocumentController::class, 'store'])->name('projects.documents.store');
         Route::get('projects/{project}/documents/{document}', [ProjectDocumentController::class, 'download'])->name('projects.documents.download');
         Route::get('projects/{project}/documents/{document}/preview', [ProjectDocumentController::class, 'preview'])->name('projects.documents.preview');

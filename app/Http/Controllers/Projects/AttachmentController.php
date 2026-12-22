@@ -39,11 +39,11 @@ class AttachmentController extends Controller
      * straight from the bucket via a signed link; the link is only handed
      * out after the access check above, and expires after a few minutes.
      */
-    public function download(Team $current_team, Project $project, Task $task, Attachment $attachment): StreamedResponse|RedirectResponse
+    public function download(Request $request, Team $current_team, Project $project, Task $task, Attachment $attachment): StreamedResponse|RedirectResponse
     {
         Gate::authorize('view', $task);
 
-        return $attachment->downloadResponse();
+        return $request->boolean('pdf') ? $attachment->pdfResponse() : $attachment->downloadResponse();
     }
 
     /**

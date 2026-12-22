@@ -39,7 +39,10 @@ class ProjectFiles
     {
         return $this->project->documents()
             ->visibleTo($this->isClient)
-            ->with('user:id,name')
+            ->with(['user:id,name', 'tags:id'])
+            ->unless($this->isClient, fn ($query) => $query->addSelect([
+                'task_generated' => ProjectDocument::renewalForExpiry()->selectRaw('1'),
+            ])->with(['renewalTasks' => fn ($tasks) => $tasks->where('tasks.project_id', $this->project->id)->select(['tasks.id', 'number', 'title', 'completed_at'])]))
             ->latest('id')
             ->get()
             ->toBase()
@@ -50,7 +53,25 @@ class ProjectFiles
                     'id' => "document-{$document->id}",
                     'source' => 'document',
                     'document_id' => $document->id,
-                    'name' => $document->name,
+                    'name' => $document->display_name ?? $document->name,
+                    'original_name' => $document->name,
+                    'pdf_url' => $document->mime_type === 'application/pdf' ? route('projects.documents.download', [...$route, 'pdf' => 1]) : null,
+                    'category_id' => $document->category_id,
+                    'tag_ids' => $document->tags->modelKeys(),
+                    'expires_on' => $document->expires_on?->toDateString(),
+                    ...($this->isClient ? [] : [
+                        'notes' => $document->notes,
+                        'task_generated' => (bool) $document->getAttribute('task_generated'),
+                        'renewal_mode' => $document->renewal_mode,
+                        'renewals' => $document->renewalTasks->map(fn (Task $task) => [
+                            ...$task->only(['id', 'title', 'number']),
+                            'expires_on' => $task->getRelation('pivot')->expires_on,
+                            'done' => $task->completed_at !== null,
+                        ])->values(),
+                        'remind_user_id' => $document->remind_user_id,
+                        'remind_days' => $document->remind_days,
+                        'reminded_at' => $document->reminded_at?->toIso8601String(),
+                    ]),
                     'size' => $document->size,
                     'is_image' => str_starts_with((string) $document->mime_type, 'image/'),
                     'team_only' => ! $document->shared_with_clients,
@@ -85,6 +106,7 @@ class ProjectFiles
                     'source' => 'attachment',
                     'document_id' => null,
                     'name' => $attachment->name,
+                    'pdf_url' => $attachment->mime_type === 'application/pdf' ? $data['download_url'].'?pdf=1' : null,
                     'size' => $attachment->size,
                     'is_image' => str_starts_with((string) $attachment->mime_type, 'image/'),
                     'team_only' => false,

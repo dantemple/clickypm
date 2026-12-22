@@ -77,6 +77,8 @@ class AttachmentTest extends TestCase
             ->get($this->route('projects.tasks.attachments.download', $pdf))
             ->assertOk()
             ->assertDownload('brief.pdf');
+        $this->get($this->route('projects.tasks.attachments.download', $pdf).'?pdf=1')->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->get($this->route('projects.tasks.attachments.download', $image).'?pdf=1')->assertNotFound();
 
         $this->actingAs($this->owner)
             ->get($this->route('projects.tasks.attachments.preview', $image))
