@@ -250,7 +250,8 @@ class ProjectViewController extends Controller
         $validated = $request->validate([
             'name' => ['sometimes', 'string', 'max:100'],
             'settings' => ['sometimes', 'array'],
-            'settings.library' => ['sometimes', Rule::prohibitedIf($view->type !== ViewType::Documents), 'array:category,tags,kind,source,expiry,sort'],
+            'settings.library' => ['sometimes', Rule::prohibitedIf($view->type !== ViewType::Documents), 'array:category,tags,kind,source,expiry,sort,layout'],
+            'settings.library.layout' => [Rule::in(['list', 'grid'])],
             'settings.library.category' => ['nullable', 'integer', 'min:0'],
             'settings.library.tags' => ['array', 'max:100'],
             'settings.library.tags.*' => ['integer', 'min:1', 'distinct'],

@@ -50,6 +50,7 @@ export type DocumentLabel = Tag & {
 };
 
 export type LibrarySettings = {
+    layout: 'list' | 'grid';
     category: number | null;
     tags: number[];
     source: 'any' | 'document' | 'attachment' | 'screenshot';
@@ -227,6 +228,7 @@ export type Attachment = {
 
 /** A file in the Documents view, wherever in the project it came from. */
 export type ProjectFile = {
+    external_link?: { url: string; expires_at: string } | null;
     pdf_url?: string | null;
     notes?: string | null;
     task_generated?: boolean;

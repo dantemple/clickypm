@@ -65,10 +65,23 @@ class Project extends Model
             $project->key = static::uniqueKey($project->key ?: static::suggestKey($project->name), $project->team_id);
         });
 
+        // Restoring a project must not reactivate old public download links.
+        static::softDeleted(fn (Project $project) => $project->revokeDocumentLinks());
+        static::updated(function (Project $project) {
+            if ($project->wasChanged('team_id') || ($project->wasChanged('archived_at') && $project->archived_at)) {
+                $project->revokeDocumentLinks();
+            }
+        });
+
         // Trashed projects keep everything; once deleted for good, tasks and
         // attachment rows cascade away in the database and the files go here.
         static::forceDeleted(fn (Project $project) => Storage::disk(config('filesystems.attachments'))
             ->deleteDirectory(Attachment::directoryFor($project->id)));
+    }
+
+    private function revokeDocumentLinks(): void
+    {
+        $this->documents()->whereNotNull('link_id')->update(['link_id' => null, 'link_expires_at' => null]);
     }
 
     /**

@@ -1,3 +1,5 @@
+import { ExternalLinkDialog } from '@/components/documents/external-link';
+import { GridThumbnail } from '@/components/documents/grid-thumbnail';
 import { router, usePage } from '@inertiajs/react';
 import { DocumentDetails } from '@/components/documents/details';
 import { useIsCompact } from '@/hooks/use-mobile';
@@ -12,6 +14,9 @@ import {
     Pencil,
     Plus,
     PanelLeft,
+    LayoutGrid,
+    List,
+    Link2,
     SlidersHorizontal,
     Save,
     Check,
@@ -87,7 +92,7 @@ const SOURCES = {
 
 /** The project's own documents, together with every file on its tasks. */
 export function DocumentsView({
-    files,
+    files: incomingFiles,
     labels,
     view,
     maxUploadMegabytes,
@@ -100,6 +105,30 @@ export function DocumentsView({
     onOpenTask: (taskId: number, commentId?: number) => void;
 }) {
     const { project, canEdit } = useProject();
+    // The server enforces expiry. Retire badges and open copy dialogs on
+    // the same schedule, even when no other project update comes through.
+    const [now, setNow] = useState(() => Date.now());
+    const files = incomingFiles.map((file) =>
+        file.external_link && Date.parse(file.external_link.expires_at) <= now
+            ? { ...file, external_link: null }
+            : file,
+    );
+    const nextExpiry = files.reduce(
+        (next, file) =>
+            file.external_link
+                ? Math.min(next, Date.parse(file.external_link.expires_at))
+                : next,
+        Infinity,
+    );
+    useEffect(() => {
+        if (!Number.isFinite(nextExpiry)) return;
+        // A 30-day link exceeds the maximum duration of a single timer.
+        const timer = window.setTimeout(
+            () => setNow(Date.now()),
+            Math.min(2147483647, Math.max(0, nextExpiry - Date.now())),
+        );
+        return () => window.clearTimeout(timer);
+    }, [nextExpiry, now]);
     const [search, setSearch] = useState('');
     const categories = labels.filter((l) => l.kind === 'category');
     const tags = labels.filter((l) => l.kind === 'tag');
@@ -145,6 +174,9 @@ export function DocumentsView({
             });
     }
     const detail = files.find((file) => file.id === detailId);
+    const [linkId, setLinkId] = useState<string | null>(null);
+    const sharing = files.find((file) => file.id === linkId);
+    const grid = settings.layout === 'grid';
     const [editing, setEditing] = useState<ProjectFile[]>([]);
     const [selected, setSelected] = useState<number[]>([]);
     function change(fields: Partial<LibrarySettings>) {
@@ -153,7 +185,7 @@ export function DocumentsView({
     }
     function reset() {
         setSearch('');
-        change(defaults);
+        change({ ...defaults, layout: settings.layout });
     }
     const today = new Date().toISOString().slice(0, 10);
     const visible = filterFiles(files, labels, settings, search, today);
@@ -221,7 +253,7 @@ export function DocumentsView({
                 <Button
                     size="sm"
                     variant="outline"
-                    title="Save filters and sort for everyone"
+                    title="Save layout, filters and sort for everyone"
                     onClick={() =>
                         saveViewSettings(
                             project.id,
@@ -231,7 +263,7 @@ export function DocumentsView({
                                 setLocal(null);
                                 setFiltersOpen(false);
                                 toast.success(
-                                    'Filters and sort saved for everyone',
+                                    'Layout, filters and sort saved for everyone',
                                 );
                             },
                         )
@@ -456,12 +488,20 @@ export function DocumentsView({
                             close={() => setTarget(null)}
                         />
                     )}
+                    {canEdit && sharing && (
+                        <ExternalLinkDialog
+                            key={'share-' + sharing.id}
+                            file={sharing}
+                            close={() => setLinkId(null)}
+                        />
+                    )}
                     {detail && (
                         <DocumentDetails
                             key={detail.id}
                             file={detail}
                             labels={labels}
                             close={() => selectFile(null)}
+                            manageLink={() => setLinkId(detail.id)}
                             edit={() => setEditing([detail])}
                             openTask={(id, comment) => {
                                 setDetailId(null);
@@ -479,79 +519,112 @@ export function DocumentsView({
                             }}
                         />
                     )}
-                    {files.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                            {canEdit && editable.length > 0 && (
-                                <Checkbox
-                                    aria-label="Select visible project documents"
-                                    checked={
-                                        checked.length === editable.length
-                                            ? true
-                                            : checked.length
-                                              ? 'indeterminate'
-                                              : false
-                                    }
-                                    onCheckedChange={(all) =>
-                                        setSelected(
-                                            all
-                                                ? editable.map(
-                                                      (f) => f.document_id!,
-                                                  )
-                                                : [],
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        {canEdit && editable.length > 0 && (
+                            <Checkbox
+                                aria-label="Select visible project documents"
+                                checked={
+                                    checked.length === editable.length
+                                        ? true
+                                        : checked.length
+                                          ? 'indeterminate'
+                                          : false
+                                }
+                                onCheckedChange={(all) =>
+                                    setSelected(
+                                        all
+                                            ? editable.map(
+                                                  (f) => f.document_id!,
+                                              )
+                                            : [],
+                                    )
+                                }
+                            />
+                        )}
+                        {checked.length
+                            ? checked.length + ' selected'
+                            : visible.length +
+                              ' of ' +
+                              files.length +
+                              (files.length === 1 ? ' file' : ' files')}
+                        {checked.length > 0 && (
+                            <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => setEditing(checked)}
+                            >
+                                Edit selected
+                            </Button>
+                        )}
+                        {labels
+                            .filter(
+                                (l) =>
+                                    l.id === settings.category ||
+                                    settings.tags.includes(l.id),
+                            )
+                            .map((l) => (
+                                <button
+                                    key={l.id}
+                                    className="max-w-40 truncate rounded-full bg-muted px-2 py-1"
+                                    onClick={() =>
+                                        change(
+                                            l.kind === 'tag'
+                                                ? {
+                                                      tags: settings.tags.filter(
+                                                          (id) => id !== l.id,
+                                                      ),
+                                                  }
+                                                : { category: null },
                                         )
                                     }
-                                />
-                            )}
-                            {checked.length
-                                ? checked.length + ' selected'
-                                : visible.length +
-                                  ' of ' +
-                                  files.length +
-                                  (files.length === 1 ? ' file' : ' files')}
-                            {checked.length > 0 && (
-                                <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    onClick={() => setEditing(checked)}
                                 >
-                                    Edit selected
-                                </Button>
-                            )}
-                            {labels
-                                .filter(
-                                    (l) =>
-                                        l.id === settings.category ||
-                                        settings.tags.includes(l.id),
-                                )
-                                .map((l) => (
-                                    <button
-                                        key={l.id}
-                                        className="max-w-40 truncate rounded-full bg-muted px-2 py-1"
-                                        onClick={() =>
-                                            change(
-                                                l.kind === 'tag'
-                                                    ? {
-                                                          tags: settings.tags.filter(
-                                                              (id) =>
-                                                                  id !== l.id,
-                                                          ),
-                                                      }
-                                                    : { category: null },
-                                            )
-                                        }
-                                    >
-                                        {l.name} ×
-                                    </button>
-                                ))}
-                            {settings.category === 0 && (
-                                <button
-                                    onClick={() => change({ category: null })}
-                                >
-                                    Uncategorised ×
+                                    {l.name} ×
                                 </button>
-                            )}
+                            ))}
+                        {settings.category === 0 && (
+                            <button onClick={() => change({ category: null })}>
+                                Uncategorised ×
+                            </button>
+                        )}
+                        <div
+                            className="ml-auto flex shrink-0 rounded-md border bg-background p-0.5"
+                            role="group"
+                            aria-label="Document layout"
+                        >
+                            {(['list', 'grid'] as const).map((layout) => (
+                                <Button
+                                    key={layout}
+                                    className="size-7 aria-pressed:text-foreground"
+                                    variant={
+                                        settings.layout === layout
+                                            ? 'secondary'
+                                            : 'ghost'
+                                    }
+                                    size="icon"
+                                    aria-pressed={settings.layout === layout}
+                                    aria-label={
+                                        layout === 'list'
+                                            ? 'List view'
+                                            : 'Grid view'
+                                    }
+                                    title={
+                                        layout === 'list'
+                                            ? 'List view'
+                                            : 'Grid view'
+                                    }
+                                    onClick={() =>
+                                        setLocal({ ...settings, layout })
+                                    }
+                                >
+                                    {layout === 'list' ? (
+                                        <List />
+                                    ) : (
+                                        <LayoutGrid />
+                                    )}
+                                </Button>
+                            ))}
                         </div>
-                    )}
+                    </div>
                     <UploadProgressBar progress={upload.progress} />
 
                     {files.length === 0 ? (
@@ -581,11 +654,19 @@ export function DocumentsView({
                             </Button>
                         </EmptyState>
                     ) : (
-                        <ul className="divide-y rounded-lg border">
+                        <ul
+                            className={
+                                grid
+                                    ? 'grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-4'
+                                    : 'divide-y rounded-lg border'
+                            }
+                        >
                             {visible.map((file) => (
                                 <FileRow
                                     key={file.id}
                                     file={file}
+                                    grid={grid}
+                                    manageLink={() => setLinkId(file.id)}
                                     labels={labels}
                                     today={today}
                                     open={() => selectFile(file)}
@@ -650,6 +731,8 @@ function Choice<T extends string>({
 }
 
 function FileRow({
+    grid,
+    manageLink,
     open,
     labels,
     today,
@@ -660,6 +743,8 @@ function FileRow({
     onOpenTask,
 }: {
     file: ProjectFile;
+    grid: boolean;
+    manageLink: () => void;
     labels: DocumentLabel[];
     today: string;
     open: () => void;
@@ -677,28 +762,52 @@ function FileRow({
     const download = file.source === 'screenshot' ? file.name : undefined;
 
     return (
-        <li className="flex items-start gap-1 px-2 py-3 hover:bg-muted/40 md:items-center md:gap-3 md:px-3 md:py-2">
+        <li
+            className={
+                grid
+                    ? cn(
+                          'relative flex min-w-0 flex-col overflow-hidden rounded-xl border bg-background shadow-xs transition-colors hover:border-foreground/30',
+                          selected && 'border-primary ring-1 ring-primary',
+                      )
+                    : 'flex items-start gap-1 px-2 py-3 hover:bg-muted/40 md:items-center md:gap-3 md:px-3 md:py-2'
+            }
+        >
             {canEdit && documentId !== null && (
                 <Checkbox
-                    className="mt-1 mr-1 md:m-0"
+                    className={
+                        grid
+                            ? 'absolute top-3 left-3 z-10 size-5 bg-background shadow-sm'
+                            : 'mt-1 mr-1 md:m-0'
+                    }
                     aria-label={'Select ' + file.name}
                     checked={selected}
                     onCheckedChange={() => toggle(documentId)}
                 />
             )}
-            <div className="hidden sm:contents">
-                <FileThumbnail
-                    name={file.original_name ?? file.name}
-                    previewUrl={file.preview_url}
-                />
-            </div>
-            <div className="min-w-0 flex-1">
+            {grid ? (
+                <GridThumbnail file={file} open={open} />
+            ) : (
+                <div className="hidden sm:contents">
+                    <FileThumbnail
+                        name={file.original_name ?? file.name}
+                        previewUrl={file.preview_url}
+                    />
+                </div>
+            )}
+            <div
+                className={
+                    grid ? 'min-w-0 flex-1 space-y-1.5 p-3' : 'min-w-0 flex-1'
+                }
+            >
                 <div className="flex items-center gap-2">
                     <button
                         type="button"
                         onClick={open}
                         title={file.name}
-                        className="line-clamp-2 text-left text-sm font-medium wrap-anywhere hover:underline xl:line-clamp-none xl:truncate"
+                        className={cn(
+                            'line-clamp-2 text-left text-sm font-medium wrap-anywhere hover:underline',
+                            !grid && 'xl:line-clamp-none xl:truncate',
+                        )}
                     >
                         {file.name}
                     </button>
@@ -726,7 +835,17 @@ function FileRow({
                 </p>
                 {(documentId !== null || (canEdit && file.team_only)) && (
                     <div className="flex flex-wrap items-center gap-1.5 text-xs not-empty:mt-1">
-                        {canEdit && file.team_only && (
+                        {canEdit && file.external_link && (
+                            <button
+                                onClick={manageLink}
+                                title="Manage external link"
+                                className="flex items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-amber-700 hover:underline dark:text-amber-300"
+                            >
+                                <Link2 className="size-3" />
+                                External link
+                            </button>
+                        )}
+                        {canEdit && file.team_only && !file.external_link && (
                             <span className="flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
                                 <Lock className="size-3" /> Team only
                             </span>
@@ -799,59 +918,100 @@ function FileRow({
                     </div>
                 )}
             </div>
-            <Button asChild variant="ghost" size="icon" className="size-8">
-                <a
-                    href={file.download_url}
-                    download={download}
-                    aria-label={`Download ${file.name}`}
-                    title="Download"
-                >
-                    <Download />
-                </a>
-            </Button>
-            {canEdit && documentId !== null && (
-                <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
+            <div
+                className={
+                    grid
+                        ? 'flex items-center justify-end gap-1 border-t px-2 py-1'
+                        : 'contents'
+                }
+            >
+                {grid && (
+                    <button
+                        onClick={open}
+                        className="mr-auto px-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                    >
+                        View details
+                    </button>
+                )}
+                {grid &&
+                    canEdit &&
+                    documentId !== null &&
+                    !project.archived_at && (
                         <Button
                             variant="ghost"
                             size="icon"
                             className="size-8"
-                            aria-label={`Options for ${file.name}`}
+                            aria-label={'External link for ' + file.name}
+                            title="External link"
+                            onClick={manageLink}
                         >
-                            <MoreHorizontal />
+                            <Link2 />
                         </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                        <DropdownMenuItem onSelect={edit}>
-                            <Pencil /> Edit document
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                            onSelect={() =>
-                                shareDocument(
-                                    project.id,
-                                    documentId,
-                                    file.team_only,
-                                )
-                            }
-                        >
-                            {file.team_only ? <LockOpen /> : <Lock />}
-                            {file.team_only
-                                ? 'Share with clients'
-                                : 'Make team only'}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                            variant="destructive"
-                            onSelect={() =>
-                                confirm(
-                                    `Delete ${file.name}? This can't be undone.`,
-                                ) && deleteDocument(project.id, documentId)
-                            }
-                        >
-                            <Trash2 /> Delete
-                        </DropdownMenuItem>
-                    </DropdownMenuContent>
-                </DropdownMenu>
-            )}
+                    )}
+                <Button asChild variant="ghost" size="icon" className="size-8">
+                    <a
+                        href={file.download_url}
+                        download={download}
+                        aria-label={`Download ${file.name}`}
+                        title="Download"
+                    >
+                        <Download />
+                    </a>
+                </Button>
+                {canEdit && documentId !== null && (
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <Button
+                                variant="ghost"
+                                size="icon"
+                                className="size-8"
+                                aria-label={`Options for ${file.name}`}
+                            >
+                                <MoreHorizontal />
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                            {!project.archived_at && (
+                                <DropdownMenuItem onSelect={manageLink}>
+                                    <Link2 />
+                                    {file.external_link
+                                        ? 'Manage external link'
+                                        : 'Create external link'}
+                                </DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem onSelect={edit}>
+                                <Pencil /> Edit document
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                onSelect={() =>
+                                    shareDocument(
+                                        project.id,
+                                        documentId,
+                                        file.team_only,
+                                    )
+                                }
+                            >
+                                {file.team_only ? <LockOpen /> : <Lock />}
+                                {file.team_only
+                                    ? 'Share with clients'
+                                    : file.external_link
+                                      ? 'Stop sharing with clients'
+                                      : 'Make team only'}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                variant="destructive"
+                                onSelect={() =>
+                                    confirm(
+                                        `Delete ${file.name}? This can't be undone.`,
+                                    ) && deleteDocument(project.id, documentId)
+                                }
+                            >
+                                <Trash2 /> Delete
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                )}
+            </div>{' '}
         </li>
     );
 }

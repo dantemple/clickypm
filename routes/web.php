@@ -14,6 +14,7 @@ use App\Http\Controllers\Projects\BulkTaskController;
 use App\Http\Controllers\Projects\CommentController;
 use App\Http\Controllers\Projects\DependencyController;
 use App\Http\Controllers\Projects\DocumentLabelController;
+use App\Http\Controllers\Projects\DocumentLinkController;
 use App\Http\Controllers\Projects\ProjectController;
 use App\Http\Controllers\Projects\ProjectCustomFieldController;
 use App\Http\Controllers\Projects\ProjectDocumentController;
@@ -32,6 +33,9 @@ use App\Http\Middleware\EnsureTeamMembership;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', HomeController::class)->name('home');
+
+Route::get('shared/documents/{link}', [DocumentLinkController::class, 'download'])
+    ->whereUuid('link')->middleware('throttle:60,1')->name('shared.documents.download');
 
 Route::get('avatars/{user}/{file}', [AvatarController::class, 'show'])->middleware('auth')->name('avatars.show');
 
@@ -79,6 +83,8 @@ Route::prefix('{current_team}')
         Route::patch('projects/{project}/document-labels/{documentLabel}', [DocumentLabelController::class, 'update'])->name('projects.document-labels.update');
         Route::delete('projects/{project}/document-labels/{documentLabel}', [DocumentLabelController::class, 'destroy'])->name('projects.document-labels.destroy');
         Route::patch('projects/{project}/documents', [ProjectDocumentController::class, 'bulk'])->name('projects.documents.bulk');
+        Route::post('projects/{project}/documents/{document}/link', [DocumentLinkController::class, 'store'])->middleware('throttle:30,1')->name('projects.documents.link.store');
+        Route::delete('projects/{project}/documents/{document}/link', [DocumentLinkController::class, 'destroy'])->name('projects.documents.link.destroy');
         Route::post('projects/{project}/documents', [ProjectDocumentController::class, 'store'])->name('projects.documents.store');
         Route::get('projects/{project}/documents/{document}', [ProjectDocumentController::class, 'download'])->name('projects.documents.download');
         Route::get('projects/{project}/documents/{document}/preview', [ProjectDocumentController::class, 'preview'])->name('projects.documents.preview');
