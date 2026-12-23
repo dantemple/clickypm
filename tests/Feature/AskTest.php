@@ -251,9 +251,49 @@ class AskTest extends TestCase
         $this->assertSame(['project_metrics', 'team_workload', 'task_risks'], $last['lookups']);
         $this->assertArrayHasKey("WEB-{$task->number}", $last['tasks']);
         $this->assertSame([], $last['actions']);
+        $this->assertSame($last['lookups'], array_column($last['reports'], 'type'));
+        $this->assertSame($project->id, $last['reports'][0]['projectIds']['WEB']);
+        $this->assertSame($task->id, $last['reports'][2]['taskIds']["WEB-{$task->number}"]);
+        $this->assertArrayNotHasKey('taskIds', json_decode($this->sentBody(3)['messages'][6]['content'][0]['content'], true));
         $this->assertSame(1, json_decode($this->sentBody(1)['messages'][2]['content'][0]['content'], true)['totals']['now']['overdue']);
         $this->assertSame(1, json_decode($this->sentBody(2)['messages'][4]['content'][0]['content'], true)['totals']['tasks']['open']);
         $this->assertSame(1, json_decode($this->sentBody(3)['messages'][6]['content'][0]['content'], true)['total']);
+    }
+
+    public function test_reports_keep_the_original_figures_and_recheck_task_links_when_reopened(): void
+    {
+        $project = Project::factory()->for($this->team)->create(['key' => 'WEB']);
+        $task = Task::factory()->for($project)->create(['title' => 'Late delivery', 'due_date' => today()->subDay()]);
+        $this->claudeReplies([
+            $this->toolCall('task_risks', ['project' => 'WEB', 'risk' => 'overdue'], 'toolu_first'),
+            $this->toolCall('task_risks', ['risk' => 'overdue', 'project' => 'WEB'], 'toolu_repeat'),
+            $this->says('One overdue task.'),
+        ]);
+        $last = last($this->streamed($this->ask('Show an overdue report.')))[1];
+        $this->assertCount(1, $last['reports']);
+        $chat = AskConversation::sole();
+        $url = route('ask.chats.show', [$this->team, $chat]);
+        $this->get($url)->assertInertia(fn (Assert $page) => $page
+            ->where("conversation.turns.1.reports.0.taskIds.WEB-{$task->number}", $task->id)
+            ->where('conversation.turns.1.reports.0.scope.project', 'WEB'));
+        $task->delete();
+        $this->get($url)->assertInertia(fn (Assert $page) => $page
+            ->where('conversation.turns.1.reports.0.data.total', 1)
+            ->where('conversation.turns.1.reports.0.data.tasks.0.title', 'Late delivery')
+            ->where('conversation.turns.1.reports.0.taskIds', []));
+        $this->assertStringNotContainsString('Late delivery', json_encode($chat->history(), JSON_THROW_ON_ERROR));
+    }
+
+    public function test_failed_and_unavailable_reports_are_never_attached(): void
+    {
+        $this->claudeReplies([
+            $this->toolCall('task_risks', ['risk' => 'blocked'], 'toolu_disabled'),
+            $this->toolCall('project_metrics', ['period' => 'invalid'], 'toolu_invalid'),
+            $this->says('Unable to produce the requested reports.'),
+        ]);
+        $last = last($this->streamed($this->ask('Show blocked work.')))[1];
+        $this->assertArrayNotHasKey('reports', $last);
+        $this->assertNull(AskMessage::where('role', 'assistant')->sole()->reports);
     }
 
     public function test_a_bad_tool_call_goes_back_to_the_model_as_an_error()

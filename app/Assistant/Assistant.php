@@ -120,6 +120,7 @@ class Assistant
         $system = $this->instructions($user, $team);
         $messages = $conversation->history();
         $lookups = [];
+        $reports = [];
         /** @var list<AskAction> $proposals */
         $proposals = [];
         $tokens = ['in' => 0, 'out' => 0];
@@ -172,7 +173,7 @@ class Assistant
                 }
 
                 $lookups[] = $block->name;
-                $results[] = ['type' => 'tool_result', 'toolUseID' => $block->id, ...$this->lookUp($tools[$block->name] ?? null, $user, $team, $block->input, $conversation, $proposals)];
+                $results[] = ['type' => 'tool_result', 'toolUseID' => $block->id, ...$this->lookUp($tools[$block->name] ?? null, $user, $team, $block->input, $conversation, $proposals, $reports)];
             }
 
             $messages[] = ['role' => 'assistant', 'content' => $response->content];
@@ -201,6 +202,7 @@ class Assistant
 
         yield ['event' => 'done', 'data' => [
             'answer' => $answer,
+            ...($reports && $response->stopReason !== 'refusal' ? ['reports' => array_values($reports)] : []),
             'tasks' => $this->taskLinks($user, $team, $answer),
             'lookups' => $lookups,
             'actions' => array_map(fn (AskAction $proposal) => $proposal->toActionData(), $proposals),
@@ -214,9 +216,10 @@ class Assistant
      * do is saved as a proposal for the person to confirm.
      *
      * @param  list<AskAction>  $proposals
+     * @param  array<string,array<string,mixed>>  $reports
      * @return array{content: string, isError?: bool}
      */
-    private function lookUp(?Tool $tool, User $user, Team $team, mixed $input, AskConversation $conversation, array &$proposals): array
+    private function lookUp(?Tool $tool, User $user, Team $team, mixed $input, AskConversation $conversation, array &$proposals, array &$reports): array
     {
         if (! $tool) {
             return ['content' => 'There is no such tool.', 'isError' => true];
@@ -228,6 +231,11 @@ class Assistant
 
         try {
             $result = $tool->run($user, $team, (array) $input);
+            if ($tool instanceof ReportTool && ! isset($result['unavailable'])) {
+                $filters = array_intersect_key((array) $input, $tool->rules());
+                ksort($filters);
+                $reports[$tool->name().json_encode($filters, JSON_THROW_ON_ERROR)] = $tool->snapshot($result, $filters);
+            }
 
             if ($tool instanceof ProposalTool) {
                 $proposals[] = $proposal = $conversation->actions()->create(['type' => $tool->type(), 'payload' => $result]);
@@ -281,6 +289,7 @@ class Assistant
             - Anything else, such as changing projects, you can't do: say so.
 
             Reporting:
+            - The app automatically displays charts, linked tables and CSV downloads for project_metrics, team_workload and task_risks. Use these tools for visual report requests. Summarise the main findings in words without repeating every row. Risk exports contain only the examples shown.
             - Run fresh read-only tools for reports. Use project_metrics for progress and weekly or monthly comparisons, team_workload for assignments, and task_risks once per requested risk. Use the tools' exact counts and percentages, never infer totals from examples or add overlapping risks.
             - State the date ranges (UTC) and separate current backlog from period changes. Describe a partial period as "so far". If the prior count is zero give the absolute change only. Completion figures use the latest completion of tasks still done in active projects. Reopening removes that completion. Explain this limitation for historical reports. Never invent historical backlog or attribute completion to the current assignee.
             - Keep task and subtask counts separate. Counts do not establish hours, capacity or personal performance. Give the inactivity threshold for stalled work. Flag unavailable data and avoid guessing causes or project health. Use task keys for actionable examples.

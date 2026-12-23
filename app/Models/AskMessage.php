@@ -14,10 +14,16 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int $ask_conversation_id
  * @property 'user'|'assistant' $role
  * @property string $content
+ * @property list<array<string,mixed>>|null $reports
  */
-#[Fillable(['role', 'content'])]
+#[Fillable(['role', 'content', 'reports'])]
 class AskMessage extends Model
 {
+    protected function casts(): array
+    {
+        return ['reports' => 'array'];
+    }
+
     /**
      * @return BelongsTo<AskConversation, $this>
      */
