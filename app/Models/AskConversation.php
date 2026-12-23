@@ -79,6 +79,7 @@ class AskConversation extends Model
     public function history(): array
     {
         $turns = $this->messages()
+            ->select(['id', 'role', 'content'])
             ->reorder()
             ->latest()
             ->latest('id')

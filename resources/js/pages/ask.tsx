@@ -19,6 +19,8 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
+import { Reports } from '@/components/ask/report-card';
+import type { Report } from '@/lib/ask-reports';
 import AppLogoIcon from '@/components/app-logo-icon';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -92,6 +94,7 @@ type Turn = {
     tasks?: Record<string, string>;
     /** Changes the answer proposed, each waiting on a yes or no. */
     actions?: Action[];
+    reports?: Report[];
 };
 
 /** A change the assistant has proposed to a task or to one of its comments. */
@@ -122,6 +125,7 @@ type AnswerEvent =
               answer: string;
               tasks: Record<string, string>;
               actions: Action[];
+              reports?: Report[];
               conversation: number;
           };
       }
@@ -474,6 +478,7 @@ type Props = {
             role: Turn['role'];
             content: string;
             actions: Action[];
+            reports?: Report[];
         }[];
         tasks: Record<string, string>;
     } | null;
@@ -611,6 +616,7 @@ function Chat({ configured, conversation, recent }: Props) {
                             content: update.data.answer,
                             tasks: update.data.tasks,
                             actions: update.data.actions,
+                            reports: update.data.reports,
                         },
                     ]);
                 } else if (update.event === 'error') {
@@ -776,6 +782,9 @@ function Chat({ configured, conversation, recent }: Props) {
                                     />
                                     <div className="min-w-0 flex-1 space-y-3">
                                         <Answer turn={turn} />
+                                        {!!turn.reports?.length && (
+                                            <Reports reports={turn.reports} />
+                                        )}
                                         {turn.actions?.map((action) => (
                                             <ActionCard
                                                 key={action.id}

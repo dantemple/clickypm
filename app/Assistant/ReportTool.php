@@ -13,6 +13,37 @@ use Illuminate\Validation\ValidationException;
 /** Shared scope for staff reports. Resolve ambiguous names before adding up figures. */
 abstract class ReportTool extends Tool
 {
+    /** @var array<string,int> */
+    private array $projectIds = [];
+
+    /** @var array<string,int> */
+    private array $taskIds = [];
+
+    // Keep stable link targets alongside the snapshot, outside the model's context.
+    protected function taskKey(string $projectKey, Task $task): string
+    {
+        $key = $projectKey.'-'.$task->number;
+        $this->taskIds[$key] = $task->id;
+
+        return $key;
+    }
+
+    /**
+     * @param  array<string,mixed>  $result
+     * @param  array<string,mixed>  $input
+     * @return array<string,mixed>
+     */
+    public function snapshot(array $result, array $input): array
+    {
+        return [
+            'type' => $this->name(),
+            'scope' => array_intersect_key($input, array_flip(['project', 'assignee'])),
+            'projectIds' => $this->projectIds,
+            'taskIds' => $this->taskIds,
+            'data' => $result,
+        ];
+    }
+
     public function properties(): array
     {
         return [
@@ -31,13 +62,15 @@ abstract class ReportTool extends Tool
         if (! $user->belongsToTeam($team) || $user->isClientOf($team)) {
             throw ValidationException::withMessages(['workspace' => 'Reports are only available to staff in this workspace.']);
         }
-        if ($name === null) {
-            return $this->projects($user, $team)->orderBy('name')->get(['id', 'key', 'name']);
-        }
-        $projects = $this->matchingProjects($user, $team, $name);
-        if ($projects->count() > 1) {
+        $projects = $name === null
+            ? $this->projects($user, $team)->orderBy('name')->get(['id', 'key', 'name'])
+            : $this->matchingProjects($user, $team, $name);
+        if ($name !== null && $projects->count() > 1) {
             throw ValidationException::withMessages(['project' => 'Multiple projects match. Ask which project key to use: '.$projects->pluck('key')->join(', ')]);
         }
+
+        $this->projectIds = $projects->pluck('id', 'key')->all();
+        $this->taskIds = [];
 
         return $projects;
     }

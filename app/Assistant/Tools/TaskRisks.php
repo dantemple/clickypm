@@ -92,7 +92,7 @@ class TaskRisks extends ReportTool
             'shown' => $examples->count(),
             'tasks' => $examples->map(function (Task $task) use ($risk) {
                 $row = [
-                    'key' => $task->project->key.'-'.$task->number,
+                    'key' => $this->taskKey($task->project->key, $task),
                     'title' => $task->title,
                     'assignee' => $task->assignee?->name,
                     'due_date' => $task->due_date?->toDateString(),
@@ -100,9 +100,9 @@ class TaskRisks extends ReportTool
                 ];
                 if ($risk === 'blocked') {
                     $row['blocked_by'] = $task->dependencies->map(fn (TaskDependency $link) => [
-                        'key' => $task->project->key.'-'.$link->predecessor->number,
+                        'key' => $this->taskKey($task->project->key, $link->predecessor),
                         'title' => $link->predecessor->title,
-                    ]);
+                    ])->all();
                 }
                 if ($risk === 'stalled') {
                     $row['last_activity_utc'] = max(

@@ -8,6 +8,7 @@ use App\Assistant\ConfirmAction;
 use App\Models\AskAction;
 use App\Models\AskConversation;
 use App\Models\AskMessage;
+use App\Models\Task;
 use App\Models\Team;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -44,6 +45,13 @@ class AskController extends Controller
         $conversation = $chat ? AskConversation::of($user, $current_team)->whereKey($chat)->firstOrFail() : null;
         $messages = $conversation?->messages()->with('actions')->get() ?? collect();
 
+        // Keep the original figures, but never resolve stale task IDs outside this workspace.
+        $ids = $messages->flatMap(fn (AskMessage $message) => collect($message->reports)
+            ->flatMap(fn (array $report) => array_values($report['taskIds'])))->unique();
+        $active = $ids->isEmpty() ? [] : Task::query()->whereIntegerInRaw('id', $ids)
+            ->whereHas('project', fn ($query) => $query->whereBelongsTo($current_team)->active())
+            ->pluck('project_id', 'id')->all();
+
         return Inertia::render('ask', [
             // Without an API key the page explains itself instead of failing on send.
             'configured' => Assistant::configured(),
@@ -53,6 +61,11 @@ class AskController extends Controller
                 'turns' => $messages->map(fn (AskMessage $message) => [
                     'role' => $message->role,
                     'content' => $message->content,
+                    'reports' => array_map(function (array $report) use ($active) {
+                        $report['taskIds'] = array_filter($report['taskIds'], fn ($id, $key) => isset($active[$id]) && $active[$id] === ($report['projectIds'][explode('-', $key)[0]] ?? null), ARRAY_FILTER_USE_BOTH);
+
+                        return $report;
+                    }, $message->reports ?? []),
                     'actions' => $message->actions->map->toActionData(),
                 ]),
                 // Worked out afresh, so links follow tasks that have since moved or gone.
@@ -114,7 +127,11 @@ class AskController extends Controller
             try {
                 foreach ($assistant->answer($user, $current_team, $conversation) as $update) {
                     if ($update['event'] === 'done') {
-                        $reply = $conversation->messages()->create(['role' => 'assistant', 'content' => $update['data']['answer']]);
+                        $reply = $conversation->messages()->create([
+                            'role' => 'assistant',
+                            'content' => $update['data']['answer'],
+                            'reports' => $update['data']['reports'] ?? null,
+                        ]);
                         // The changes it proposed now belong to this reply.
                         $conversation->actions()->whereNull('ask_message_id')->update(['ask_message_id' => $reply->id]);
                         $conversation->touch();
